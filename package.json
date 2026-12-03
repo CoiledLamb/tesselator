@@ -1,0 +1,23 @@
+{
+  "name": "tesselator",
+  "version": "0.1.0",
+  "description": "Zero-dependency brutalist cellular grid, typography, structural primitive, and ink/paper color poster composer on BRUTALBENCH.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CoiledLamb/tesselator.git"
+  },
+  "scripts": {
+    "dev": "vite --port 5175",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4175"
+  },
+  "dependencies": {
+    "brutalbench": "file:../brutalbench"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0"
+  }
+}

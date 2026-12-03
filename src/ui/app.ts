@@ -1,0 +1,1350 @@
+import { resolveSiblingUrl } from 'brutalbench/apps';
+import {
+  BenchAsset,
+  createBenchId,
+  getBenchAsset,
+  listBenchAssets,
+  parseBenchHashParams,
+  putBenchAsset,
+  subscribeBenchEvents,
+} from 'brutalbench/bus';
+import { BENCH_FORMATS, BenchFormatId } from 'brutalbench/formats';
+import { copyTextToClipboard, downloadTextFile } from 'brutalbench/io';
+import { BENCH_PALETTES, BenchPaletteId } from 'brutalbench/palettes';
+import { bindStudioShortcuts } from 'brutalbench/shortcuts';
+import { createBenchSwitcher } from 'brutalbench/switcher';
+import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
+import { attachDropzoneScrim, showBenchToast } from 'brutalbench/toast';
+import { createViewportController, ViewportController } from 'brutalbench/viewport';
+import { getAllFontEntries, hydrateStudioFonts, importFontFiles } from '../engine/fonts';
+import {
+  createSkeletonDocument,
+  defaultPlate,
+  defaultPrimitive,
+  defaultType,
+  SKELETON_LIST,
+} from '../grid/skeletons';
+import {
+  findCell,
+  findParentSplit,
+  listCells,
+  removeCellFromTree,
+  shuffleTreeRatios,
+  splitCellInTree,
+  swapSplitChildren,
+  toggleSplitRule,
+  updateSplitRatio,
+} from '../grid/tree';
+import {
+  exportTesselPng,
+  exportTesselSvg,
+  renderPosterPreviewBlobForBench,
+} from '../render/exporter';
+import { buildTesselSvg, getDocDimensions, resolveTesselColors } from '../render/renderer';
+import type {
+  CellFrameStyle,
+  ColorRole,
+  ComputedCell,
+  ComputedDivider,
+  InlineGlyphId,
+  LeafCell,
+  PlateBackdropId,
+  SkeletonId,
+  StructuralPrimitiveId,
+  TesselDocument,
+  TypeFlowMode,
+} from '../types';
+import { TESSELATOR_MARK_SVG, TESSELATOR_WORDMARK_SVG } from './wordmark';
+
+type SectionId = 'format' | 'cell';
+
+export class TesselatorStudio {
+  private root: HTMLElement;
+  private doc: TesselDocument;
+  private sessionId = createBenchId('tess');
+  private selectedCellId: string;
+  private pngScale = 2;
+  private embedFontsInSvg = true;
+  private theme: 'dark' | 'light' = 'dark';
+  private openSections: Record<SectionId, boolean> = { format: true, cell: true };
+  private benchPlates: BenchAsset[] = [];
+  private lastCells: ComputedCell[] = [];
+  private lastDividers: ComputedDivider[] = [];
+  private renderScheduled = false;
+  private viewport!: ViewportController;
+
+  // Cached DOM nodes
+  private stageEl!: HTMLElement;
+  private artboardSurfaceEl!: HTMLElement;
+  private artboardSvgHostEl!: HTMLElement;
+  private artboardOverlayEl!: HTMLElement;
+  private zoomReadoutEl!: HTMLElement;
+  private hudDimEl!: HTMLElement;
+  private hudCellsEl!: HTMLElement;
+  private themeBtnEl!: HTMLButtonElement;
+  private pngScaleBtnEl!: HTMLButtonElement;
+  private formatBodyEl!: HTMLElement;
+  private cellBodyEl!: HTMLElement;
+  private fileImgInputEl!: HTMLInputElement;
+  private fileFontInputEl!: HTMLInputElement;
+  private fileJsonInputEl!: HTMLInputElement;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    this.doc = createSkeletonDocument('manifesto');
+    this.selectedCellId = 'm-hero-plate';
+    this.theme = getBenchTheme();
+
+    this.mountShell();
+    this.bindGlobalEvents();
+    this.renderFormatInspector();
+    this.renderCellInspector();
+    this.scheduleRender(true);
+
+    initBenchTheme((next) => {
+      this.theme = next;
+      this.syncThemeButton();
+    });
+
+    void hydrateStudioFonts().then(() => {
+      this.renderCellInspector();
+      this.scheduleRender();
+    });
+
+    void this.initBenchHandoff();
+  }
+
+  private mountShell(): void {
+    this.root.innerHTML = `
+      <div class="studio">
+        <header class="topbar">
+          <div class="brand">
+            ${TESSELATOR_MARK_SVG}
+            ${TESSELATOR_WORDMARK_SVG}
+          </div>
+          <div id="bench-switcher-slot"></div>
+          <nav class="mode-tabs" id="skeleton-tabs">
+            ${SKELETON_LIST.map(
+              (s) => `
+              <button class="mode-tab${s.id === this.doc.skeletonId ? ' active' : ''}" data-skel="${s.id}" title="${s.tagline}">
+                <span class="code">${s.code}</span>
+                <span>${s.shortName}</span>
+              </button>`
+            ).join('')}
+          </nav>
+          <div class="export-actions">
+            <button class="btn" id="btn-save-json" title="Save .tesselator.json project">JSON</button>
+            <button class="btn" id="btn-copy-svg" title="Copy editable SVG markup (C)">COPY</button>
+            <button class="btn btn-primary" id="btn-dl-svg" title="Download editable vector SVG">EXPORT .SVG</button>
+            <div class="png-split">
+              <button class="btn" id="btn-dl-png" title="Download high-res raster PNG">.PNG</button>
+              <button class="btn btn-dpi" id="btn-png-scale" title="Cycle PNG scale (1× / 2× / 4×)">2×</button>
+            </div>
+          </div>
+        </header>
+
+        <main class="workspace">
+          <section class="stage-column">
+            <div class="stage-toolbar">
+              <div class="stage-toolbar-left">
+                <button class="tool-btn" id="btn-split-h" title="Split selected cell horizontally (H)">SPLIT H [H]</button>
+                <button class="tool-btn" id="btn-split-v" title="Split selected cell vertically (V)">SPLIT V [V]</button>
+                <button class="tool-btn" id="btn-swap-cell" title="Swap selected cell with its sibling (S)">SWAP [S]</button>
+                <button class="tool-btn" id="btn-del-cell" title="Remove selected cell & expand sibling (Del)">DEL</button>
+                <button class="tool-btn" id="btn-shuffle" title="Shuffle split ratios (R)">SHUFFLE [R]</button>
+                <button class="tool-btn" id="btn-load-json" title="Load .tesselator.json project">LOAD ↑</button>
+              </div>
+              <div class="stage-toolbar-right">
+                <button class="tool-btn" id="btn-crop-marks" title="Toggle print crop marks">CROPS</button>
+                <button class="tool-btn signal" id="btn-finish-mimeo" title="Send composed poster to MIMEOGRAPHIST for analog print wear">FINISH IN MIMEO ↗</button>
+                <button class="tool-btn" id="btn-theme" title="Toggle Darkroom / Paper Light UI">◐ LIGHT</button>
+              </div>
+            </div>
+
+            <div class="viewport" id="viewport">
+              <div class="artboard-surface" id="artboard-surface">
+                <div class="artboard-svg-host" id="artboard-svg-host"></div>
+                <div class="artboard-overlay" id="artboard-overlay"></div>
+              </div>
+              <div class="viewport-zoom-controls">
+                <button class="zoom-btn" id="zoom-out" title="Zoom out">−</button>
+                <button class="zoom-btn" id="zoom-fit" title="Fit to viewport (0)">FIT</button>
+                <button class="zoom-btn" id="zoom-in" title="Zoom in">+</button>
+                <button class="zoom-btn" id="zoom-readout" title="Reset 100%">70%</button>
+              </div>
+            </div>
+
+            <footer class="hud-bar">
+              <div>FORMAT <strong id="hud-dim">880×1100</strong> · CELLS <strong id="hud-cells">8</strong></div>
+              <div>DRAG DIVIDERS TO RESIZE · 2× CLICK DIVIDER TO TOGGLE RULE · DROP/PASTE PLATE INTO CELL</div>
+            </footer>
+          </section>
+
+          <aside class="inspector">
+            <div class="section" data-sec="format">
+              <div class="section-head" data-toggle-sec="format">
+                <div class="section-head-left">
+                  <span class="section-title">01 FORMAT, GRID & COLOR</span>
+                </div>
+                <div class="head-actions">
+                  <button class="micro-btn" id="btn-invert-pal" title="Invert paper & ink">INV</button>
+                </div>
+              </div>
+              <div class="section-body" id="sec-format"></div>
+            </div>
+
+            <div class="section" data-sec="cell">
+              <div class="section-head" data-toggle-sec="cell">
+                <div class="section-head-left">
+                  <span class="section-title">02 SELECTED CELL</span>
+                  <span class="section-badge" id="badge-cell-kind"></span>
+                </div>
+                <div class="head-actions">
+                  <button class="micro-btn" id="btn-upload-font" title="Upload .ttf / .otf / .woff2 font pack">+ FONT ↑</button>
+                </div>
+              </div>
+              <div class="section-body" id="sec-cell"></div>
+            </div>
+          </aside>
+        </main>
+
+        <input type="file" id="file-img" accept="image/*,.svg" style="display:none" />
+        <input type="file" id="file-font" accept=".ttf,.otf,.woff,.woff2" multiple style="display:none" />
+        <input type="file" id="file-json" accept=".json,application/json" style="display:none" />
+      </div>
+    `;
+
+    const slot = this.root.querySelector<HTMLElement>('#bench-switcher-slot');
+    if (slot) slot.replaceWith(createBenchSwitcher({ currentApp: 'tesselator' }));
+
+    this.stageEl = this.q('#viewport');
+    this.artboardSurfaceEl = this.q('#artboard-surface');
+    this.artboardSvgHostEl = this.q('#artboard-svg-host');
+    this.artboardOverlayEl = this.q('#artboard-overlay');
+    this.zoomReadoutEl = this.q('#zoom-readout');
+    this.hudDimEl = this.q('#hud-dim');
+    this.hudCellsEl = this.q('#hud-cells');
+    this.themeBtnEl = this.q('#btn-theme') as HTMLButtonElement;
+    this.pngScaleBtnEl = this.q('#btn-png-scale') as HTMLButtonElement;
+    this.formatBodyEl = this.q('#sec-format');
+    this.cellBodyEl = this.q('#sec-cell');
+    this.fileImgInputEl = this.q('#file-img') as HTMLInputElement;
+    this.fileFontInputEl = this.q('#file-font') as HTMLInputElement;
+    this.fileJsonInputEl = this.q('#file-json') as HTMLInputElement;
+
+    this.viewport = createViewportController({
+      stageEl: this.stageEl,
+      surfaceEl: this.artboardSurfaceEl,
+      getDocSize: () => getDocDimensions(this.doc),
+      onChange: (st) => {
+        this.zoomReadoutEl.textContent = `${Math.round(st.zoom * 100)}%`;
+      },
+      canStartPan: (ev) => {
+        const t = ev.target as HTMLElement | null;
+        return !t?.closest('.divider-handle') && !t?.closest('.cell-hit');
+      },
+    });
+
+    this.syncThemeButton();
+  }
+
+  private q(sel: string): HTMLElement {
+    const el = this.root.querySelector<HTMLElement>(sel);
+    if (!el) throw new Error(`Missing ${sel}`);
+    return el;
+  }
+
+  private syncThemeButton(): void {
+    this.themeBtnEl.textContent = this.theme === 'light' ? '◐ DARK' : '◐ LIGHT';
+  }
+
+  private getSelectedCell(): LeafCell | null {
+    const found = findCell(this.doc.root, this.selectedCellId);
+    if (found) return found;
+    const all = listCells(this.doc.root);
+    if (all[0]) {
+      this.selectedCellId = all[0].id;
+      return all[0];
+    }
+    return null;
+  }
+
+  private bindGlobalEvents(): void {
+    // Skeleton tabs
+    this.root.querySelectorAll<HTMLButtonElement>('#skeleton-tabs .mode-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.skel as SkeletonId;
+        this.loadSkeleton(id);
+      });
+    });
+
+    // Stage toolbar actions
+    this.q('#btn-split-h').addEventListener('click', () => this.splitSelected('h'));
+    this.q('#btn-split-v').addEventListener('click', () => this.splitSelected('v'));
+    this.q('#btn-swap-cell').addEventListener('click', () => this.swapSelectedParent());
+    this.q('#btn-del-cell').addEventListener('click', () => this.deleteSelectedCell());
+    this.q('#btn-shuffle').addEventListener('click', () => {
+      this.doc.root = shuffleTreeRatios(this.doc.root, Math.random);
+      this.scheduleRender();
+    });
+    this.q('#btn-crop-marks').addEventListener('click', () => {
+      this.doc.showCropMarks = !this.doc.showCropMarks;
+      this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
+      this.scheduleRender();
+    });
+    this.q('#btn-finish-mimeo').addEventListener('click', () => {
+      void this.sendPosterToMimeographist();
+    });
+    this.themeBtnEl.addEventListener('click', () => {
+      this.theme = setBenchTheme(this.theme === 'dark' ? 'light' : 'dark', true);
+      this.syncThemeButton();
+    });
+
+    // Zoom
+    this.q('#zoom-out').addEventListener('click', () => this.viewport.zoomBy(0.84));
+    this.q('#zoom-in').addEventListener('click', () => this.viewport.zoomBy(1.18));
+    this.q('#zoom-fit').addEventListener('click', () => this.viewport.fit());
+    this.zoomReadoutEl.addEventListener('click', () => this.viewport.setZoom(1));
+
+    // Inspector accordions
+    this.root.querySelectorAll<HTMLElement>('[data-toggle-sec]').forEach((head) => {
+      head.addEventListener('click', (ev) => {
+        if ((ev.target as HTMLElement).closest('.head-actions')) return;
+        const sec = head.dataset.toggleSec as SectionId;
+        this.openSections[sec] = !this.openSections[sec];
+        head.closest('.section')?.classList.toggle('collapsed', !this.openSections[sec]);
+      });
+    });
+
+    this.q('#btn-invert-pal').addEventListener('click', () => {
+      this.doc.invertPalette = !this.doc.invertPalette;
+      this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
+      this.scheduleRender();
+    });
+
+    // Exports & JSON
+    this.q('#btn-copy-svg').addEventListener('click', () => {
+      const { svg } = buildTesselSvg(this.doc, { forExport: true });
+      void copyTextToClipboard(svg).then((ok) =>
+        showBenchToast(ok ? 'COPIED EDITABLE SVG TO CLIPBOARD' : 'COPY FAILED')
+      );
+    });
+    this.q('#btn-dl-svg').addEventListener('click', () => {
+      exportTesselSvg(this.doc, { embedCustomFonts: this.embedFontsInSvg, usePhysicalUnits: true });
+      showBenchToast('EXPORTED .SVG POSTER', { tone: 'signal' });
+    });
+    this.q('#btn-dl-png').addEventListener('click', async () => {
+      try {
+        await exportTesselPng(this.doc, this.pngScale);
+        showBenchToast(`EXPORTED ${this.pngScale}× .PNG POSTER`, { tone: 'signal' });
+      } catch {
+        showBenchToast('PNG EXPORT FAILED', { tone: 'warn' });
+      }
+    });
+    this.pngScaleBtnEl.addEventListener('click', () => {
+      this.pngScale = this.pngScale === 1 ? 2 : this.pngScale === 2 ? 4 : 1;
+      this.pngScaleBtnEl.textContent = `${this.pngScale}×`;
+    });
+
+    this.q('#btn-save-json').addEventListener('click', () => {
+      downloadTextFile(
+        `tesselator-${this.doc.skeletonId}.tesselator.json`,
+        JSON.stringify(this.doc, null, 2),
+        'application/json'
+      );
+      showBenchToast('SAVED .TESSELATOR.JSON PROJECT');
+    });
+    this.q('#btn-load-json').addEventListener('click', () => this.fileJsonInputEl.click());
+    this.fileJsonInputEl.addEventListener('change', async () => {
+      const file = this.fileJsonInputEl.files?.[0];
+      this.fileJsonInputEl.value = '';
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text()) as TesselDocument;
+        if (parsed && parsed.v === 1 && parsed.root) {
+          this.doc = parsed;
+          const first = listCells(this.doc.root)[0];
+          if (first) this.selectedCellId = first.id;
+          this.syncSkeletonTabs();
+          this.renderFormatInspector();
+          this.renderCellInspector();
+          this.scheduleRender(true);
+          showBenchToast(`LOADED: ${file.name.toUpperCase()}`);
+        }
+      } catch {
+        showBenchToast('INVALID .TESSELATOR.JSON FILE', { tone: 'warn' });
+      }
+    });
+
+    // Local image & font inputs
+    this.fileImgInputEl.addEventListener('change', () => {
+      const f = this.fileImgInputEl.files?.[0];
+      this.fileImgInputEl.value = '';
+      if (f) this.placeFileInSelectedCell(f);
+    });
+    this.q('#btn-upload-font').addEventListener('click', () => this.fileFontInputEl.click());
+    this.fileFontInputEl.addEventListener('change', () => {
+      if (this.fileFontInputEl.files) void this.handleFontFiles(this.fileFontInputEl.files);
+      this.fileFontInputEl.value = '';
+    });
+
+    attachDropzoneScrim(document.body, {
+      title: 'DROP PLATE INTO SELECTED CELL OR DROP FONT PACK',
+      subtitle: 'SVG / PNG / JPG / WEBP  ·  TTF / OTF / WOFF2',
+      onFiles: (files) => {
+        const fonts: File[] = [];
+        for (const f of Array.from(files)) {
+          if (/\.(ttf|otf|woff2?)$/i.test(f.name)) fonts.push(f);
+          else if (f.type.startsWith('image/') || /\.svg$/i.test(f.name)) {
+            this.placeFileInSelectedCell(f);
+          }
+        }
+        if (fonts.length > 0) void this.handleFontFiles(fonts);
+      },
+    });
+
+    // Ctrl+V paste image directly into selected cell
+    window.addEventListener('paste', (ev) => {
+      const items = ev.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            this.placeFileInSelectedCell(file);
+            ev.preventDefault();
+          }
+        }
+      }
+    });
+
+    // Typing-safe studio shortcuts
+    bindStudioShortcuts((ev) => {
+      if (ev.key >= '1' && ev.key <= '5') {
+        const sk = SKELETON_LIST[Number(ev.key) - 1];
+        if (sk) this.loadSkeleton(sk.id);
+      } else if (ev.key === 'h' || ev.key === 'H') {
+        this.splitSelected('h');
+      } else if (ev.key === 'v' || ev.key === 'V') {
+        this.splitSelected('v');
+      } else if (ev.key === 's' || ev.key === 'S') {
+        this.swapSelectedParent();
+      } else if (ev.key === 'r' || ev.key === 'R') {
+        this.doc.root = shuffleTreeRatios(this.doc.root, Math.random);
+        this.scheduleRender();
+      } else if (ev.key === 'Delete' || ev.key === 'Backspace') {
+        this.deleteSelectedCell();
+      } else if (ev.key === '0') {
+        this.viewport.fit();
+      } else if (ev.key === 'c' || ev.key === 'C') {
+        const { svg } = buildTesselSvg(this.doc, { forExport: true });
+        void copyTextToClipboard(svg).then((ok) =>
+          showBenchToast(ok ? 'COPIED SVG TO CLIPBOARD' : 'COPY FAILED')
+        );
+      }
+    });
+
+    window.addEventListener('resize', () => this.viewport.fit());
+  }
+
+  private loadSkeleton(id: SkeletonId): void {
+    this.doc = createSkeletonDocument(id);
+    const cells = listCells(this.doc.root);
+    const plateCell = cells.find((c) => c.content.kind === 'plate');
+    this.selectedCellId = (plateCell ?? cells[0]).id;
+    this.syncSkeletonTabs();
+    this.renderFormatInspector();
+    this.renderCellInspector();
+    this.scheduleRender(true);
+  }
+
+  private syncSkeletonTabs(): void {
+    this.root.querySelectorAll<HTMLButtonElement>('#skeleton-tabs .mode-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.skel === this.doc.skeletonId);
+    });
+  }
+
+  private splitSelected(axis: 'h' | 'v'): void {
+    const cell = this.getSelectedCell();
+    if (!cell) return;
+    const res = splitCellInTree(this.doc.root, cell.id, axis, 0.5);
+    this.doc.root = res.root;
+    this.selectedCellId = res.newCellId;
+    this.renderCellInspector();
+    this.scheduleRender();
+  }
+
+  private swapSelectedParent(): void {
+    const cell = this.getSelectedCell();
+    if (!cell) return;
+    const parent = findParentSplit(this.doc.root, cell.id);
+    if (!parent) return;
+    this.doc.root = swapSplitChildren(this.doc.root, parent.id);
+    this.scheduleRender();
+  }
+
+  private deleteSelectedCell(): void {
+    const all = listCells(this.doc.root);
+    if (all.length <= 1) {
+      showBenchToast('CANNOT DELETE LAST CELL');
+      return;
+    }
+    const cell = this.getSelectedCell();
+    if (!cell) return;
+    this.doc.root = removeCellFromTree(this.doc.root, cell.id);
+    const remaining = listCells(this.doc.root);
+    this.selectedCellId = remaining[0].id;
+    this.renderCellInspector();
+    this.scheduleRender();
+  }
+
+  private async handleFontFiles(files: FileList | File[]): Promise<void> {
+    try {
+      const added = await importFontFiles(files);
+      if (added.length > 0) {
+        const cell = this.getSelectedCell();
+        if (cell && cell.content.kind === 'type') {
+          cell.content.fontFamily = added[0].family;
+        }
+        this.renderCellInspector();
+        this.scheduleRender();
+        showBenchToast(`LOADED ${added.length} CUSTOM FONT(S) INTO BRUTALBENCH`, {
+          tone: 'signal',
+        });
+      }
+    } catch {
+      showBenchToast('COULD NOT LOAD FONT FILE', { tone: 'warn' });
+    }
+  }
+
+  private placeFileInSelectedCell(file: File): void {
+    const url = URL.createObjectURL(file);
+    this.placePlateUrlInSelectedCell(url, file.name.replace(/\.[^.]+$/, '').toUpperCase());
+  }
+
+  private placePlateUrlInSelectedCell(src: string, label: string): void {
+    const cell = this.getSelectedCell();
+    if (!cell) return;
+    if (cell.content.kind !== 'plate') {
+      cell.content = defaultPlate({ src, label });
+    } else {
+      cell.content.src = src;
+      cell.content.label = label;
+    }
+    this.renderCellInspector();
+    this.scheduleRender();
+    showBenchToast(`PLACED PLATE IN CELL: ${label.slice(0, 24)}`, { tone: 'signal' });
+  }
+
+  /* ==================== INSPECTOR: 01 FORMAT, GRID & COLOR ==================== */
+
+  private renderFormatInspector(): void {
+    const resolved = resolveTesselColors(this.doc);
+    this.formatBodyEl.innerHTML = `
+      <div class="seg-row">
+        ${BENCH_FORMATS.map(
+          (f) =>
+            `<button type="button" class="seg-btn${this.doc.formatId === f.id ? ' active' : ''}" data-fmt="${f.id}" title="${f.printNote ?? f.label}">${f.label}</button>`
+        ).join('')}
+      </div>
+
+      <div class="palette-grid">
+        ${BENCH_PALETTES.filter((p) => p.bg !== null)
+          .map(
+            (pal) => `
+          <button type="button" class="swatch-btn${!this.doc.customColors.enabled && this.doc.paletteId === pal.id ? ' active' : ''}" data-pal="${pal.id}">
+            <span class="swatch-chip" style="background:${pal.bg};--chip-fg:${pal.previewFg}"></span>
+            <span>${pal.name.split(' / ')[0]}</span>
+          </button>`
+          )
+          .join('')}
+      </div>
+
+      <div class="color-pick-row">
+        <label class="color-pick"><input type="color" id="clr-paper" value="${resolved.paper}" /><span>PAPER</span></label>
+        <label class="color-pick"><input type="color" id="clr-ink" value="${resolved.ink}" /><span>INK</span></label>
+        <label class="color-pick"><input type="color" id="clr-spot" value="${resolved.spot}" /><span>SPOT</span></label>
+      </div>
+
+      <div class="inline-pair">
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>MARGIN</span><strong>${this.doc.outerMargin}px</strong></div>
+          <input type="range" id="rng-margin" min="0" max="64" step="2" value="${this.doc.outerMargin}" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>GUTTER</span><strong>${this.doc.gutter}px</strong></div>
+          <input type="range" id="rng-gutter" min="0" max="32" step="2" value="${this.doc.gutter}" />
+        </div>
+      </div>
+
+      <div class="inline-pair">
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>RULE WIDTH</span><strong>${this.doc.ruleWidth.toFixed(1)}px</strong></div>
+          <input type="range" id="rng-rule" min="0" max="4" step="0.5" value="${this.doc.ruleWidth}" />
+        </div>
+        <div class="seg-row cols-2" style="align-self:end">
+          <button type="button" class="seg-btn${this.doc.outerFrame ? ' active' : ''}" id="btn-outer-frame">OUTER BOX</button>
+          <button type="button" class="seg-btn${this.embedFontsInSvg ? ' active' : ''}" id="btn-embed-f">EMBED TTF</button>
+        </div>
+      </div>
+    `;
+
+    this.formatBodyEl.querySelectorAll<HTMLButtonElement>('[data-fmt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.doc.formatId = btn.dataset.fmt as BenchFormatId;
+        this.renderFormatInspector();
+        this.scheduleRender(true);
+      });
+    });
+
+    this.formatBodyEl.querySelectorAll<HTMLButtonElement>('[data-pal]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.doc.paletteId = btn.dataset.pal as BenchPaletteId;
+        this.doc.customColors.enabled = false;
+        this.renderFormatInspector();
+        this.scheduleRender();
+      });
+    });
+
+    const bindColor = (sel: string, key: 'paper' | 'ink' | 'spot') => {
+      this.formatBodyEl.querySelector<HTMLInputElement>(sel)?.addEventListener('input', (ev) => {
+        const cur = resolveTesselColors(this.doc);
+        this.doc.customColors = { ...cur, enabled: true, [key]: (ev.target as HTMLInputElement).value };
+        this.doc.invertPalette = false;
+        this.scheduleRender();
+      });
+    };
+    bindColor('#clr-paper', 'paper');
+    bindColor('#clr-ink', 'ink');
+    bindColor('#clr-spot', 'spot');
+
+    this.formatBodyEl.querySelector('#rng-margin')?.addEventListener('input', (ev) => {
+      this.doc.outerMargin = Number((ev.target as HTMLInputElement).value);
+      this.renderFormatInspector();
+      this.scheduleRender();
+    });
+    this.formatBodyEl.querySelector('#rng-gutter')?.addEventListener('input', (ev) => {
+      this.doc.gutter = Number((ev.target as HTMLInputElement).value);
+      this.renderFormatInspector();
+      this.scheduleRender();
+    });
+    this.formatBodyEl.querySelector('#rng-rule')?.addEventListener('input', (ev) => {
+      this.doc.ruleWidth = Number((ev.target as HTMLInputElement).value);
+      this.renderFormatInspector();
+      this.scheduleRender();
+    });
+    this.formatBodyEl.querySelector('#btn-outer-frame')?.addEventListener('click', () => {
+      this.doc.outerFrame = !this.doc.outerFrame;
+      this.renderFormatInspector();
+      this.scheduleRender();
+    });
+    this.formatBodyEl.querySelector('#btn-embed-f')?.addEventListener('click', () => {
+      this.embedFontsInSvg = !this.embedFontsInSvg;
+      this.renderFormatInspector();
+    });
+  }
+
+  /* ==================== INSPECTOR: 02 SELECTED CELL ==================== */
+
+  private renderCellInspector(): void {
+    const cell = this.getSelectedCell();
+    const badge = this.root.querySelector('#badge-cell-kind');
+    if (!cell) {
+      this.cellBodyEl.innerHTML = `<div class="tray-note">Click any cell on the poster to edit it.</div>`;
+      return;
+    }
+    if (badge) badge.textContent = cell.content.kind.toUpperCase();
+
+    let modeBody = '';
+    const c = cell.content;
+
+    if (c.kind === 'type') {
+      const fonts = getAllFontEntries();
+      modeBody = `
+        <textarea class="field-textarea" id="txt-val" placeholder="Type text...">${escapeHtml(c.text)}</textarea>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>FLOW MODE</span></div>
+          <div class="seg-row">
+            ${(
+              [
+                ['standard', 'STD'],
+                ['justified', 'JUSTIFY'],
+                ['vertical', 'VERT CJK'],
+                ['rotated-90', 'ROT 90°'],
+                ['fit-display', 'FIT DISP'],
+                ['colophon', 'COLO'],
+              ] as [TypeFlowMode, string][]
+            )
+              .map(
+                ([m, lbl]) =>
+                  `<button type="button" class="seg-btn${c.mode === m ? ' active' : ''}" data-tmode="${m}">${lbl}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>TYPEFACE</span></div>
+          <select class="field-select" id="sel-font">
+            ${fonts
+              .map(
+                (f) =>
+                  `<option value="${escapeAttr(f.family)}"${c.fontFamily === f.family ? ' selected' : ''}>${escapeHtml(f.label)}</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+        <div class="inline-pair">
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>SIZE</span><strong>${c.sizePct.toFixed(1)}%</strong></div>
+            <input type="range" id="rng-tsize" min="1.2" max="16" step="0.2" value="${c.sizePct}" />
+          </div>
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>TRACKING</span><strong>${c.trackingEm.toFixed(2)}em</strong></div>
+            <input type="range" id="rng-ttrack" min="-0.08" max="0.24" step="0.01" value="${c.trackingEm}" />
+          </div>
+        </div>
+        <div class="inline-pair">
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>LEADING</span><strong>${c.lineHeight.toFixed(2)}</strong></div>
+            <input type="range" id="rng-tlead" min="0.82" max="1.8" step="0.04" value="${c.lineHeight}" />
+          </div>
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>ECHO STACK</span><strong>${c.echoCount}×</strong></div>
+            <input type="range" id="rng-techo" min="1" max="4" step="1" value="${c.echoCount}" />
+          </div>
+        </div>
+        <div class="inline-pair">
+          <div class="seg-row">
+            <button type="button" class="seg-btn${c.align === 'left' ? ' active' : ''}" data-talign="left">L</button>
+            <button type="button" class="seg-btn${c.align === 'center' ? ' active' : ''}" data-talign="center">C</button>
+            <button type="button" class="seg-btn${c.align === 'right' ? ' active' : ''}" data-talign="right">R</button>
+          </div>
+          <div class="seg-row">
+            <button type="button" class="seg-btn${c.valign === 'top' ? ' active' : ''}" data-tvalign="top">TOP</button>
+            <button type="button" class="seg-btn${c.valign === 'middle' ? ' active' : ''}" data-tvalign="middle">MID</button>
+            <button type="button" class="seg-btn${c.valign === 'bottom' ? ' active' : ''}" data-tvalign="bottom">BOT</button>
+          </div>
+        </div>
+        <div class="inline-pair">
+          <div class="seg-row">
+            ${(['ink', 'paper', 'spot'] as ColorRole[])
+              .map(
+                (r) =>
+                  `<button type="button" class="seg-btn${c.ink === r ? ' active' : ''}" data-tink="${r}">${r.toUpperCase()}</button>`
+              )
+              .join('')}
+          </div>
+          <div class="seg-row">
+            <button type="button" class="seg-btn${c.uppercase ? ' active' : ''}" id="btn-tcaps">CAPS</button>
+            <button type="button" class="seg-btn${c.outlineOnly ? ' active' : ''}" id="btn-toutline">OUTL</button>
+            <button type="button" class="seg-btn${c.weight >= 700 ? ' active' : ''}" id="btn-tbold">BOLD</button>
+          </div>
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>INLINE GLYPH</span></div>
+          <select class="field-select" id="sel-glyph">
+            ${(
+              [
+                ['none', 'NONE'],
+                ['arrow-right', 'ARROW →'],
+                ['arrow-down', 'ARROW ↓'],
+                ['circle-down', 'CIRCLE ↓'],
+                ['star-4', '4-PT STAR ✦'],
+                ['star-rule', 'STAR RULE ✦──✦'],
+              ] as [InlineGlyphId, string][]
+            )
+              .map(([g, l]) => `<option value="${g}"${c.glyph === g ? ' selected' : ''}>${l}</option>`)
+              .join('')}
+          </select>
+        </div>
+      `;
+    } else if (c.kind === 'primitive') {
+      modeBody = `
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>STRUCTURAL PRIMITIVE</span></div>
+          <div class="seg-row">
+            ${(
+              [
+                ['stripes', 'STRIPES'],
+                ['x-cross', 'X-CROSS'],
+                ['circles', 'CIRCLES'],
+                ['checker', 'CHECKER'],
+                ['hatch', 'HATCH'],
+                ['meter', 'METER'],
+              ] as [StructuralPrimitiveId, string][]
+            )
+              .map(
+                ([pid, lbl]) =>
+                  `<button type="button" class="seg-btn${c.primitiveId === pid ? ' active' : ''}" data-prim="${pid}">${lbl}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="inline-pair">
+          <div class="seg-row">
+            <button type="button" class="seg-btn${c.variant === 0 ? ' active' : ''}" data-pvar="0">V1</button>
+            <button type="button" class="seg-btn${c.variant === 1 ? ' active' : ''}" data-pvar="1">V2</button>
+            <button type="button" class="seg-btn${c.variant === 2 ? ' active' : ''}" data-pvar="2">V3</button>
+          </div>
+          <div class="seg-row">
+            <button type="button" class="seg-btn${c.direction === 'h' ? ' active' : ''}" data-pdir="h">H</button>
+            <button type="button" class="seg-btn${c.direction === 'v' ? ' active' : ''}" data-pdir="v">V</button>
+            <button type="button" class="seg-btn${c.filled ? ' active' : ''}" id="btn-pfill">FILL</button>
+          </div>
+        </div>
+        <div class="inline-pair">
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>COUNT</span><strong>${c.count}</strong></div>
+            <input type="range" id="rng-pcount" min="2" max="28" step="1" value="${c.count}" />
+          </div>
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>STROKE</span><strong>${c.strokeWidth.toFixed(1)}px</strong></div>
+            <input type="range" id="rng-psw" min="0.8" max="10" step="0.4" value="${c.strokeWidth}" />
+          </div>
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>PRIMITIVE INK</span></div>
+          <div class="seg-row">
+            ${(['ink', 'paper', 'spot'] as ColorRole[])
+              .map(
+                (r) =>
+                  `<button type="button" class="seg-btn${c.ink === r ? ' active' : ''}" data-pink="${r}">${r.toUpperCase()}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        ${
+          c.primitiveId === 'x-cross'
+            ? `<div class="ctrl-row">
+                <div class="ctrl-label"><span>EMBEDDED COLOPHON</span></div>
+                <textarea class="field-textarea" id="txt-pcaption" placeholder="Optional caption...">${escapeHtml(c.caption ?? '')}</textarea>
+              </div>`
+            : ''
+        }
+      `;
+    } else if (c.kind === 'plate') {
+      modeBody = `
+        <button type="button" class="full-btn" id="btn-plate-upload">UPLOAD IMAGE / SVG INTO CELL ↑</button>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>BRUTALBENCH TRANSFER TRAY</span><strong>${this.benchPlates.length}</strong></div>
+          <div class="tray-list">
+            ${
+              this.benchPlates.length === 0
+                ? `<div class="tray-note">No plates on bus yet — drop/paste (Ctrl+V) an image, or push one from <strong>BRICOLEUR</strong> or <strong>MIMEOGRAPHIST</strong>.</div>`
+                : this.benchPlates
+                    .slice(0, 6)
+                    .map(
+                      (a, idx) => `
+                  <div class="tray-row" data-tray-plate="${idx}">
+                    <span style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(a.label)}</span>
+                    <span class="micro-btn">USE</span>
+                  </div>`
+                    )
+                    .join('')
+            }
+          </div>
+        </div>
+        <div class="inline-pair">
+          <div class="seg-row cols-2">
+            <button type="button" class="seg-btn${c.fit === 'contain' ? ' active' : ''}" data-pfit="contain">CONTAIN</button>
+            <button type="button" class="seg-btn${c.fit === 'cover' ? ' active' : ''}" data-pfit="cover">COVER</button>
+          </div>
+          <div class="seg-row">
+            <button type="button" class="seg-btn${c.multiplyKnockout ? ' active' : ''}" id="btn-pmult" title="Multiply white paper away on colored stock">MULT</button>
+            <button type="button" class="seg-btn${c.invert ? ' active' : ''}" id="btn-pinv">INV</button>
+            <button type="button" class="seg-btn${c.flipX ? ' active' : ''}" id="btn-pflip">FLIP</button>
+          </div>
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>ZOOM</span><strong>${c.zoom.toFixed(2)}×</strong></div>
+          <input type="range" id="rng-pzoom" min="0.4" max="2.6" step="0.05" value="${c.zoom}" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>CELL BACKDROP</span></div>
+          <div class="seg-row cols-4">
+            ${(
+              [
+                ['none', 'NONE'],
+                ['square-grid', 'GRID'],
+                ['concentric-rings', 'RINGS'],
+                ['diagonal-hatch', 'HATCH'],
+              ] as [PlateBackdropId, string][]
+            )
+              .map(
+                ([b, lbl]) =>
+                  `<button type="button" class="seg-btn${c.backdrop === b ? ' active' : ''}" data-pback="${b}">${lbl}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>CORNER BADGE (E.G. N1)</span></div>
+          <input class="field-input" id="inp-cbadge" type="text" placeholder="Optional corner stamp..." value="${escapeAttr(c.cornerBadge)}" />
+        </div>
+        ${
+          c.src
+            ? `<button type="button" class="full-btn" id="btn-dither-mimeo">DITHER PLATE IN MIMEOGRAPHIST ↗</button>`
+            : ''
+        }
+      `;
+    }
+
+    this.cellBodyEl.innerHTML = `
+      <div class="ctrl-row">
+        <div class="ctrl-label"><span>CONTENT TYPE</span></div>
+        <div class="seg-row cols-4">
+          ${(['solid', 'type', 'primitive', 'plate'] as const)
+            .map(
+              (k) =>
+                `<button type="button" class="seg-btn${cell.content.kind === k ? ' active' : ''}" data-ckind="${k}">${
+                  k === 'primitive' ? 'PRIM' : k.toUpperCase()
+                }</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <div class="inline-pair">
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>CELL FILL</span></div>
+          <div class="seg-row">
+            ${(['paper', 'ink', 'spot'] as ColorRole[])
+              .map(
+                (r) =>
+                  `<button type="button" class="seg-btn${cell.bg === r ? ' active' : ''}" data-cbg="${r}">${r.toUpperCase()}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>PADDING</span><strong>${cell.pad}px</strong></div>
+          <input type="range" id="rng-cpad" min="0" max="48" step="2" value="${cell.pad}" />
+        </div>
+      </div>
+
+      <div class="ctrl-row">
+        <div class="ctrl-label"><span>CELL FRAME</span></div>
+        <div class="seg-row cols-4">
+          ${(['none', 'hairline', 'heavy', 'pill'] as CellFrameStyle[])
+            .map(
+              (fr) =>
+                `<button type="button" class="seg-btn${cell.frame === fr ? ' active' : ''}" data-cframe="${fr}">${fr.toUpperCase()}</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      ${modeBody}
+    `;
+
+    // Cell base bindings
+    this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-ckind]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextKind = btn.dataset.ckind as LeafCell['content']['kind'];
+        if (nextKind === cell.content.kind) return;
+        if (nextKind === 'solid') cell.content = { kind: 'solid' };
+        else if (nextKind === 'type') cell.content = defaultType();
+        else if (nextKind === 'primitive') cell.content = defaultPrimitive();
+        else cell.content = defaultPlate();
+        this.renderCellInspector();
+        this.scheduleRender();
+      });
+    });
+
+    this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-cbg]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        cell.bg = btn.dataset.cbg as ColorRole;
+        this.renderCellInspector();
+        this.scheduleRender();
+      });
+    });
+
+    this.cellBodyEl.querySelector('#rng-cpad')?.addEventListener('input', (ev) => {
+      cell.pad = Number((ev.target as HTMLInputElement).value);
+      this.scheduleRender();
+    });
+
+    this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-cframe]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        cell.frame = btn.dataset.cframe as CellFrameStyle;
+        this.renderCellInspector();
+        this.scheduleRender();
+      });
+    });
+
+    // Mode-specific bindings
+    if (c.kind === 'type') {
+      this.cellBodyEl.querySelector('#txt-val')?.addEventListener('input', (ev) => {
+        c.text = (ev.target as HTMLTextAreaElement).value;
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-tmode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          c.mode = btn.dataset.tmode as TypeFlowMode;
+          this.renderCellInspector();
+          this.scheduleRender();
+        });
+      });
+      this.cellBodyEl.querySelector('#sel-font')?.addEventListener('change', (ev) => {
+        c.fontFamily = (ev.target as HTMLSelectElement).value;
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#rng-tsize')?.addEventListener('input', (ev) => {
+        c.sizePct = Number((ev.target as HTMLInputElement).value);
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#rng-ttrack')?.addEventListener('input', (ev) => {
+        c.trackingEm = Number((ev.target as HTMLInputElement).value);
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#rng-tlead')?.addEventListener('input', (ev) => {
+        c.lineHeight = Number((ev.target as HTMLInputElement).value);
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#rng-techo')?.addEventListener('input', (ev) => {
+        c.echoCount = Number((ev.target as HTMLInputElement).value);
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-talign]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          c.align = btn.dataset.talign as typeof c.align;
+          this.renderCellInspector();
+          this.scheduleRender();
+        });
+      });
+      this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-tvalign]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          c.valign = btn.dataset.tvalign as typeof c.valign;
+          this.renderCellInspector();
+          this.scheduleRender();
+        });
+      });
+      this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-tink]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          c.ink = btn.dataset.tink as ColorRole;
+          this.renderCellInspector();
+          this.scheduleRender();
+        });
+      });
+      this.cellBodyEl.querySelector('#btn-tcaps')?.addEventListener('click', () => {
+        c.uppercase = !c.uppercase;
+        this.renderCellInspector();
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#btn-toutline')?.addEventListener('click', () => {
+        c.outlineOnly = !c.outlineOnly;
+        this.renderCellInspector();
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#btn-tbold')?.addEventListener('click', () => {
+        c.weight = c.weight >= 700 ? 400 : 800;
+        this.renderCellInspector();
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#sel-glyph')?.addEventListener('change', (ev) => {
+        c.glyph = (ev.target as HTMLSelectElement).value as InlineGlyphId;
+        this.scheduleRender();
+      });
+    } else if (c.kind === 'primitive') {
+      this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-prim]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          c.primitiveId = btn.dataset.prim as StructuralPrimitiveId;
+          this.renderCellInspector();
+          this.scheduleRender();
+        });
+      });
+      this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-pvar]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          c.variant = Number(btn.dataset.pvar);
+          this.renderCellInspector();
+          this.scheduleRender();
+        });
+      });
+      this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-pdir]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          c.direction = btn.dataset.pdir as 'h' | 'v';
+          this.renderCellInspector();
+          this.scheduleRender();
+        });
+      });
+      this.cellBodyEl.querySelector('#btn-pfill')?.addEventListener('click', () => {
+        c.filled = !c.filled;
+        this.renderCellInspector();
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#rng-pcount')?.addEventListener('input', (ev) => {
+        c.count = Number((ev.target as HTMLInputElement).value);
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#rng-psw')?.addEventListener('input', (ev) => {
+        c.strokeWidth = Number((ev.target as HTMLInputElement).value);
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-pink]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          c.ink = btn.dataset.pink as ColorRole;
+          this.renderCellInspector();
+          this.scheduleRender();
+        });
+      });
+      this.cellBodyEl.querySelector('#txt-pcaption')?.addEventListener('input', (ev) => {
+        c.caption = (ev.target as HTMLTextAreaElement).value;
+        this.scheduleRender();
+      });
+    } else if (c.kind === 'plate') {
+      this.cellBodyEl
+        .querySelector('#btn-plate-upload')
+        ?.addEventListener('click', () => this.fileImgInputEl.click());
+      this.cellBodyEl.querySelectorAll<HTMLElement>('[data-tray-plate]').forEach((row) => {
+        row.addEventListener('click', () => {
+          const asset = this.benchPlates[Number(row.dataset.trayPlate)];
+          if (asset?.blob) {
+            this.placePlateUrlInSelectedCell(URL.createObjectURL(asset.blob), asset.label);
+          }
+        });
+      });
+      this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-pfit]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          c.fit = btn.dataset.pfit as 'contain' | 'cover';
+          this.renderCellInspector();
+          this.scheduleRender();
+        });
+      });
+      this.cellBodyEl.querySelector('#btn-pmult')?.addEventListener('click', () => {
+        c.multiplyKnockout = !c.multiplyKnockout;
+        this.renderCellInspector();
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#btn-pinv')?.addEventListener('click', () => {
+        c.invert = !c.invert;
+        this.renderCellInspector();
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#btn-pflip')?.addEventListener('click', () => {
+        c.flipX = !c.flipX;
+        this.renderCellInspector();
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#rng-pzoom')?.addEventListener('input', (ev) => {
+        c.zoom = Number((ev.target as HTMLInputElement).value);
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-pback]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          c.backdrop = btn.dataset.pback as PlateBackdropId;
+          this.renderCellInspector();
+          this.scheduleRender();
+        });
+      });
+      this.cellBodyEl.querySelector('#inp-cbadge')?.addEventListener('input', (ev) => {
+        c.cornerBadge = (ev.target as HTMLInputElement).value;
+        this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#btn-dither-mimeo')?.addEventListener('click', () => {
+        void this.sendPlateCellToMimeographist(cell);
+      });
+    }
+  }
+
+  /* ==================== LIVE STAGE RENDER & DRAGGABLE DIVIDERS ==================== */
+
+  private scheduleRender(fitAfter = false): void {
+    if (this.renderScheduled) return;
+    this.renderScheduled = true;
+    requestAnimationFrame(() => {
+      this.renderScheduled = false;
+      this.renderPoster(fitAfter);
+    });
+  }
+
+  private renderPoster(fitAfter = false): void {
+    const res = buildTesselSvg(this.doc, { forExport: false });
+    this.lastCells = res.cells;
+    this.lastDividers = res.dividers;
+
+    this.artboardSurfaceEl.style.width = `${res.width}px`;
+    this.artboardSurfaceEl.style.height = `${res.height}px`;
+    this.artboardSvgHostEl.innerHTML = res.svg;
+    this.hudDimEl.textContent = `${res.width}×${res.height}`;
+    this.hudCellsEl.textContent = String(res.cells.length);
+
+    this.renderInteractiveOverlay();
+    if (fitAfter) {
+      requestAnimationFrame(() => this.viewport.fit());
+    }
+  }
+
+  private renderInteractiveOverlay(): void {
+    this.artboardOverlayEl.innerHTML = '';
+
+    // Cell hitboxes
+    for (let i = 0; i < this.lastCells.length; i++) {
+      const { cell, rect } = this.lastCells[i];
+      const div = document.createElement('div');
+      div.className = `cell-hit${cell.id === this.selectedCellId ? ' selected' : ''}`;
+      div.style.left = `${rect.x}px`;
+      div.style.top = `${rect.y}px`;
+      div.style.width = `${rect.w}px`;
+      div.style.height = `${rect.h}px`;
+      div.innerHTML = `<span class="cell-tag">${i + 1} · ${cell.content.kind.toUpperCase()}</span>`;
+      div.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0) return;
+        ev.stopPropagation();
+        this.selectedCellId = cell.id;
+        this.renderCellInspector();
+        this.renderInteractiveOverlay();
+      });
+      this.artboardOverlayEl.appendChild(div);
+    }
+
+    // Live draggable BSP divider bars (+ double-click to toggle showRule!)
+    const hitThickness = 14;
+    for (const d of this.lastDividers) {
+      const bar = document.createElement('div');
+      bar.className = `divider-handle axis-${d.axis}`;
+      bar.title = 'Drag to resize cells · Double-click to toggle hairline rule';
+      if (d.axis === 'v') {
+        bar.style.left = `${d.x1 - hitThickness * 0.5}px`;
+        bar.style.top = `${d.y1}px`;
+        bar.style.width = `${hitThickness}px`;
+        bar.style.height = `${Math.max(4, d.y2 - d.y1)}px`;
+      } else {
+        bar.style.left = `${d.x1}px`;
+        bar.style.top = `${d.y1 - hitThickness * 0.5}px`;
+        bar.style.width = `${Math.max(4, d.x2 - d.x1)}px`;
+        bar.style.height = `${hitThickness}px`;
+      }
+
+      bar.addEventListener('dblclick', (ev) => {
+        ev.stopPropagation();
+        this.doc.root = toggleSplitRule(this.doc.root, d.splitId);
+        this.scheduleRender();
+      });
+
+      bar.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0) return;
+        ev.stopPropagation();
+        ev.preventDefault();
+        bar.classList.add('dragging');
+        const startRatio = d.ratio;
+        const startClient = d.axis === 'v' ? ev.clientX : ev.clientY;
+        const span = Math.max(20, (d.axis === 'v' ? d.parentRect.w : d.parentRect.h) - this.doc.gutter);
+
+        const onMove = (me: PointerEvent) => {
+          const zoom = this.viewport.getState().zoom || 1;
+          const delta = ((d.axis === 'v' ? me.clientX : me.clientY) - startClient) / zoom;
+          const nextRatio = startRatio + delta / span;
+          this.doc.root = updateSplitRatio(this.doc.root, d.splitId, nextRatio);
+          this.scheduleRender();
+        };
+
+        const onUp = () => {
+          bar.classList.remove('dragging');
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      });
+
+      this.artboardOverlayEl.appendChild(bar);
+    }
+  }
+
+  /* ==================== BRUTALBENCH TWO-WAY HANDOFF ==================== */
+
+  private async initBenchHandoff(): Promise<void> {
+    await this.refreshBenchPlates();
+    const hash = parseBenchHashParams(window.location.hash);
+    if (hash.bench) {
+      const incoming = await getBenchAsset(hash.bench);
+      if (incoming?.blob) {
+        this.placePlateUrlInSelectedCell(URL.createObjectURL(incoming.blob), incoming.label);
+      }
+    }
+
+    subscribeBenchEvents((ev) => {
+      if (ev.type !== 'asset-pushed' || !ev.id) return;
+      if (ev.fromApp === 'tesselator') return;
+      void this.refreshBenchPlates();
+      if (ev.toApp && ev.toApp !== 'tesselator') return;
+      if (ev.sessionId && ev.sessionId !== this.sessionId) return;
+
+      void getBenchAsset(ev.id).then((asset) => {
+        if (!asset?.blob) return;
+        const url = URL.createObjectURL(asset.blob);
+        showBenchToast(`RECEIVED FROM ${asset.fromApp.toUpperCase()}: ${asset.label}`, {
+          tone: 'signal',
+          actionLabel: 'PLACE IN CELL',
+          onAction: () => this.placePlateUrlInSelectedCell(url, asset.label),
+        });
+      });
+    });
+  }
+
+  private async refreshBenchPlates(): Promise<void> {
+    const all = await listBenchAssets();
+    this.benchPlates = all.filter((a) => Boolean(a.blob));
+    const sel = this.getSelectedCell();
+    if (sel?.content.kind === 'plate') this.renderCellInspector();
+  }
+
+  private async sendPosterToMimeographist(): Promise<void> {
+    try {
+      const blob = await renderPosterPreviewBlobForBench(this.doc);
+      const asset = await putBenchAsset({
+        kind: 'cover-preview',
+        fromApp: 'tesselator',
+        toApp: 'mimeographist',
+        sessionId: this.sessionId,
+        label: `TESSELATOR · ${this.doc.skeletonId.toUpperCase()}`,
+        blob,
+        mimeType: 'image/png',
+      });
+      const url = resolveSiblingUrl('mimeographist', {
+        bench: asset.id,
+        session: this.sessionId,
+        from: 'tesselator',
+      });
+      window.open(url, '_blank');
+      showBenchToast('SENT POSTER TO MIMEOGRAPHIST ↗', { tone: 'signal' });
+    } catch {
+      showBenchToast('COULD NOT PREPARE POSTER FOR MIMEOGRAPHIST', { tone: 'warn' });
+    }
+  }
+
+  private async sendPlateCellToMimeographist(cell: LeafCell): Promise<void> {
+    if (cell.content.kind !== 'plate' || !cell.content.src) return;
+    try {
+      const res = await fetch(cell.content.src);
+      const blob = await res.blob();
+      const asset = await putBenchAsset({
+        kind: 'plate-image',
+        fromApp: 'tesselator',
+        toApp: 'mimeographist',
+        sessionId: this.sessionId,
+        label: cell.content.label || 'TESSELATOR PLATE',
+        blob,
+        mimeType: blob.type || 'image/png',
+      });
+      const url = resolveSiblingUrl('mimeographist', {
+        bench: asset.id,
+        session: this.sessionId,
+        from: 'tesselator',
+      });
+      window.open(url, '_blank');
+      showBenchToast('SENT PLATE TO MIMEOGRAPHIST DENSITY ENGINE ↗', { tone: 'signal' });
+    } catch {
+      showBenchToast('COULD NOT SEND PLATE TO MIMEOGRAPHIST', { tone: 'warn' });
+    }
+  }
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function escapeAttr(s: string): string {
+  return escapeHtml(s).replace(/"/g, '&quot;');
+}
