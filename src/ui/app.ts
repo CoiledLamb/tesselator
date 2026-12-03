@@ -223,6 +223,7 @@ export class TesselatorStudio {
     this.doc = createSkeletonDocument('gig-poster');
     this.selectedCellId = 'gig-hero-plate';
     this.theme = getBenchTheme();
+    window.name = this.sessionId;
 
     this.mountShell();
     this.bindGlobalEvents();
@@ -1657,6 +1658,7 @@ export class TesselatorStudio {
         }
         showBenchToast(`RECEIVED FROM ${asset.fromApp.toUpperCase()}: ${asset.label}`, {
           tone: 'signal',
+          durationMs: 12000,
           actionLabel: 'PLACE IN CELL',
           onAction: () => this.placePlateUrlInSelectedCell(url, asset.label),
         });
@@ -1690,7 +1692,7 @@ export class TesselatorStudio {
         session: this.sessionId,
         from: 'tesselator',
       });
-      window.open(url, '_blank');
+      window.open(url, 'brutalbench-mimeo');
       showBenchToast('SENT POSTER TO MIMEOGRAPHIST ↗', { tone: 'signal' });
     } catch {
       showBenchToast('COULD NOT PREPARE POSTER FOR MIMEOGRAPHIST', { tone: 'warn' });
@@ -1716,7 +1718,7 @@ export class TesselatorStudio {
         session: this.sessionId,
         from: 'tesselator',
       });
-      window.open(url, '_blank');
+      window.open(url, 'brutalbench-mimeo');
       showBenchToast('SENT PLATE TO MIMEOGRAPHIST DENSITY ENGINE ↗', { tone: 'signal' });
     } catch {
       showBenchToast('COULD NOT SEND PLATE TO MIMEOGRAPHIST', { tone: 'warn' });
