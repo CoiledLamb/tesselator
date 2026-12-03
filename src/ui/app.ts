@@ -56,7 +56,15 @@ import type {
 } from '../types';
 import { TESSELATOR_MARK_SVG, TESSELATOR_WORDMARK_SVG } from './wordmark';
 
-type SectionId = 'format' | 'cell';
+type SectionId = 'format' | 'grid' | 'cell';
+
+const PRIM_VARIANTS: Partial<Record<StructuralPrimitiveId, string[]>> = {
+  stripes: ['RAMP', 'BARCODE', 'REVERSE'],
+  circles: ['STACK', 'TRAIL'],
+  checker: ['CHECK', 'PLUS +', 'MATRIX'],
+  hatch: ['\\\\', '//', 'CROSS'],
+  meter: ['BLOCKS', 'GRAD', 'BAR'],
+};
 
 interface NumSliderConfig {
   id: string;
@@ -181,7 +189,7 @@ export class TesselatorStudio {
   private pngScale = 2;
   private embedFontsInSvg = true;
   private theme: 'dark' | 'light' = 'dark';
-  private openSections: Record<SectionId, boolean> = { format: true, cell: true };
+  private openSections: Record<SectionId, boolean> = { format: false, grid: true, cell: true };
   private benchPlates: BenchAsset[] = [];
   private lastCells: ComputedCell[] = [];
   private lastDividers: ComputedDivider[] = [];
@@ -199,6 +207,7 @@ export class TesselatorStudio {
   private themeBtnEl!: HTMLButtonElement;
   private pngScaleBtnEl!: HTMLButtonElement;
   private formatBodyEl!: HTMLElement;
+  private gridBodyEl!: HTMLElement;
   private cellBodyEl!: HTMLElement;
   private fileImgInputEl!: HTMLInputElement;
   private fileFontInputEl!: HTMLInputElement;
@@ -296,26 +305,42 @@ export class TesselatorStudio {
           </section>
 
           <aside class="inspector">
-            <div class="section" data-sec="format">
+            <div class="section collapsed" data-sec="format">
               <div class="section-head" data-toggle-sec="format">
                 <div class="section-head-left">
-                  <span class="section-title">01 FORMAT, GRID & COLOR</span>
+                  <span class="section-title">01 FORMAT</span>
+                  <span class="section-badge" id="badge-format"></span>
                 </div>
                 <div class="head-actions">
-                  <button class="micro-btn" id="btn-invert-pal" title="Invert paper & ink">INV</button>
+                  <span class="section-chev">▾</span>
                 </div>
               </div>
               <div class="section-body" id="sec-format"></div>
             </div>
 
+            <div class="section" data-sec="grid">
+              <div class="section-head" data-toggle-sec="grid">
+                <div class="section-head-left">
+                  <span class="section-title">02 COLOR & GRID</span>
+                  <span class="section-badge" id="badge-palette"></span>
+                </div>
+                <div class="head-actions">
+                  <button class="micro-btn" id="btn-invert-pal" title="Invert paper & ink">INV</button>
+                  <span class="section-chev">▾</span>
+                </div>
+              </div>
+              <div class="section-body" id="sec-grid"></div>
+            </div>
+
             <div class="section" data-sec="cell">
               <div class="section-head" data-toggle-sec="cell">
                 <div class="section-head-left">
-                  <span class="section-title">02 SELECTED CELL</span>
+                  <span class="section-title">03 SELECTED CELL</span>
                   <span class="section-badge" id="badge-cell-kind"></span>
                 </div>
                 <div class="head-actions">
                   <button class="micro-btn" id="btn-upload-font" title="Upload .ttf / .otf / .woff2 font pack">+ FONT ↑</button>
+                  <span class="section-chev">▾</span>
                 </div>
               </div>
               <div class="section-body" id="sec-cell"></div>
@@ -342,6 +367,7 @@ export class TesselatorStudio {
     this.themeBtnEl = this.q('#btn-theme') as HTMLButtonElement;
     this.pngScaleBtnEl = this.q('#btn-png-scale') as HTMLButtonElement;
     this.formatBodyEl = this.q('#sec-format');
+    this.gridBodyEl = this.q('#sec-grid');
     this.cellBodyEl = this.q('#sec-cell');
     this.fileImgInputEl = this.q('#file-img') as HTMLInputElement;
     this.fileFontInputEl = this.q('#file-font') as HTMLInputElement;
@@ -424,7 +450,7 @@ export class TesselatorStudio {
     // Inspector accordions
     this.root.querySelectorAll<HTMLElement>('[data-toggle-sec]').forEach((head) => {
       head.addEventListener('click', (ev) => {
-        if ((ev.target as HTMLElement).closest('.head-actions')) return;
+        if ((ev.target as HTMLElement).closest('button')) return;
         const sec = head.dataset.toggleSec as SectionId;
         this.openSections[sec] = !this.openSections[sec];
         head.closest('.section')?.classList.toggle('collapsed', !this.openSections[sec]);
@@ -651,10 +677,26 @@ export class TesselatorStudio {
     showBenchToast(`PLACED PLATE IN CELL: ${label.slice(0, 24)}`, { tone: 'signal' });
   }
 
-  /* ==================== INSPECTOR: 01 FORMAT, GRID & COLOR ==================== */
+  /* ==================== INSPECTOR: 01 FORMAT & 02 COLOR/GRID ==================== */
 
   private renderFormatInspector(): void {
     const resolved = resolveTesselColors(this.doc);
+    const dim = getDocDimensions(this.doc);
+    const fmtSpec = BENCH_FORMATS.find((f) => f.id === this.doc.formatId);
+    const fmtBadge = this.root.querySelector('#badge-format');
+    if (fmtBadge) {
+      fmtBadge.textContent = `${fmtSpec?.label ?? 'CUSTOM'} · ${dim.width}×${dim.height}`;
+    }
+
+    const palSpec = BENCH_PALETTES.find((p) => p.id === this.doc.paletteId);
+    const palBadge = this.root.querySelector('#badge-palette');
+    if (palBadge) {
+      palBadge.textContent = this.doc.customColors.enabled
+        ? 'CUSTOM'
+        : (palSpec?.name.split(' / ')[0] ?? this.doc.paletteId);
+    }
+
+    // 01 FORMAT (collapsed by default)
     this.formatBodyEl.innerHTML = `
       <div class="seg-row">
         ${BENCH_FORMATS.map(
@@ -662,7 +704,14 @@ export class TesselatorStudio {
             `<button type="button" class="seg-btn${this.doc.formatId === f.id ? ' active' : ''}" data-fmt="${f.id}" title="${f.printNote ?? f.label}">${f.label}</button>`
         ).join('')}
       </div>
+      <div class="seg-row cols-2">
+        <button type="button" class="seg-btn${this.embedFontsInSvg ? ' active' : ''}" id="btn-embed-f" title="Embed uploaded TTF/OTF fonts inside exported SVGs">EMBED TTF IN SVG</button>
+        <button type="button" class="seg-btn${this.doc.showCropMarks ? ' active' : ''}" id="btn-crops-sec">PRINT CROPS</button>
+      </div>
+    `;
 
+    // 02 COLOR & GRID
+    this.gridBodyEl.innerHTML = `
       <div class="palette-grid">
         ${BENCH_PALETTES.filter((p) => p.bg !== null)
           .map(
@@ -688,9 +737,8 @@ export class TesselatorStudio {
 
       <div class="inline-pair">
         ${renderNumSlider({ id: 'rule', label: 'RULE WIDTH', value: this.doc.ruleWidth, min: 0, max: 4, hardMin: 0, hardMax: 16, step: 0.1, decimals: 1, unit: 'px' })}
-        <div class="seg-row cols-2" style="align-self:end">
+        <div class="ctrl-row" style="justify-content:flex-end">
           <button type="button" class="seg-btn${this.doc.outerFrame ? ' active' : ''}" id="btn-outer-frame">OUTER BOX</button>
-          <button type="button" class="seg-btn${this.embedFontsInSvg ? ' active' : ''}" id="btn-embed-f">EMBED TTF</button>
         </div>
       </div>
     `;
@@ -703,7 +751,19 @@ export class TesselatorStudio {
       });
     });
 
-    this.formatBodyEl.querySelectorAll<HTMLButtonElement>('[data-pal]').forEach((btn) => {
+    this.formatBodyEl.querySelector('#btn-embed-f')?.addEventListener('click', () => {
+      this.embedFontsInSvg = !this.embedFontsInSvg;
+      this.renderFormatInspector();
+    });
+
+    this.formatBodyEl.querySelector('#btn-crops-sec')?.addEventListener('click', () => {
+      this.doc.showCropMarks = !this.doc.showCropMarks;
+      this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
+      this.renderFormatInspector();
+      this.scheduleRender();
+    });
+
+    this.gridBodyEl.querySelectorAll<HTMLButtonElement>('[data-pal]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.doc.paletteId = btn.dataset.pal as BenchPaletteId;
         this.doc.customColors.enabled = false;
@@ -713,10 +773,11 @@ export class TesselatorStudio {
     });
 
     const bindColor = (sel: string, key: 'paper' | 'ink' | 'spot') => {
-      this.formatBodyEl.querySelector<HTMLInputElement>(sel)?.addEventListener('input', (ev) => {
+      this.gridBodyEl.querySelector<HTMLInputElement>(sel)?.addEventListener('input', (ev) => {
         const cur = resolveTesselColors(this.doc);
         this.doc.customColors = { ...cur, enabled: true, [key]: (ev.target as HTMLInputElement).value };
         this.doc.invertPalette = false;
+        if (palBadge) palBadge.textContent = 'CUSTOM';
         this.scheduleRender();
       });
     };
@@ -724,26 +785,22 @@ export class TesselatorStudio {
     bindColor('#clr-ink', 'ink');
     bindColor('#clr-spot', 'spot');
 
-    bindNumSlider(this.formatBodyEl, { id: 'margin', min: 0, max: 64, hardMin: 0, hardMax: 160, step: 1 }, (v) => {
+    bindNumSlider(this.gridBodyEl, { id: 'margin', min: 0, max: 64, hardMin: 0, hardMax: 160, step: 1 }, (v) => {
       this.doc.outerMargin = v;
       this.scheduleRender();
     });
-    bindNumSlider(this.formatBodyEl, { id: 'gutter', min: 0, max: 32, hardMin: 0, hardMax: 96, step: 1 }, (v) => {
+    bindNumSlider(this.gridBodyEl, { id: 'gutter', min: 0, max: 32, hardMin: 0, hardMax: 96, step: 1 }, (v) => {
       this.doc.gutter = v;
       this.scheduleRender();
     });
-    bindNumSlider(this.formatBodyEl, { id: 'rule', min: 0, max: 4, hardMin: 0, hardMax: 16, step: 0.1, decimals: 1 }, (v) => {
+    bindNumSlider(this.gridBodyEl, { id: 'rule', min: 0, max: 4, hardMin: 0, hardMax: 16, step: 0.1, decimals: 1 }, (v) => {
       this.doc.ruleWidth = v;
       this.scheduleRender();
     });
-    this.formatBodyEl.querySelector('#btn-outer-frame')?.addEventListener('click', () => {
+    this.gridBodyEl.querySelector('#btn-outer-frame')?.addEventListener('click', () => {
       this.doc.outerFrame = !this.doc.outerFrame;
       this.renderFormatInspector();
       this.scheduleRender();
-    });
-    this.formatBodyEl.querySelector('#btn-embed-f')?.addEventListener('click', () => {
-      this.embedFontsInSvg = !this.embedFontsInSvg;
-      this.renderFormatInspector();
     });
   }
 
@@ -763,6 +820,37 @@ export class TesselatorStudio {
 
     if (c.kind === 'type') {
       const fonts = getAllFontEntries();
+      const showSize = c.mode !== 'fit-display';
+      const showTrack = c.mode !== 'vertical' && c.mode !== 'justified';
+      const showLead = c.mode !== 'rotated-90';
+      const showEcho = c.mode === 'rotated-90' || c.mode === 'fit-display';
+      const typeSliders: string[] = [];
+      if (showSize) {
+        typeSliders.push(
+          renderNumSlider({ id: 'tsize', label: 'SIZE', value: c.sizePct, min: 1.0, max: 16, hardMin: 0.5, hardMax: 40, step: 0.1, decimals: 1, unit: '%' })
+        );
+      }
+      if (showTrack) {
+        typeSliders.push(
+          renderNumSlider({ id: 'ttrack', label: 'TRACKING', value: c.trackingEm, min: -0.08, max: 0.24, hardMin: -0.25, hardMax: 1.0, step: 0.01, decimals: 2, unit: 'em' })
+        );
+      }
+      if (showLead) {
+        typeSliders.push(
+          renderNumSlider({ id: 'tlead', label: 'LEADING', value: c.lineHeight, min: 0.8, max: 1.8, hardMin: 0.5, hardMax: 3.0, step: 0.01, decimals: 2 })
+        );
+      }
+      if (showEcho) {
+        typeSliders.push(
+          renderNumSlider({ id: 'techo', label: 'ECHO STACK', value: c.echoCount, min: 1, max: 4, hardMin: 1, hardMax: 8, step: 1, unit: '×' })
+        );
+      }
+      const sliderGrid =
+        typeSliders.length > 0 ? `<div class="inline-pair">${typeSliders.join('')}</div>` : '';
+
+      const showAlign = c.mode !== 'vertical' && c.mode !== 'rotated-90' && c.mode !== 'justified';
+      const showValign = c.mode !== 'vertical' && c.mode !== 'rotated-90';
+
       modeBody = `
         <textarea class="field-textarea" id="txt-val" placeholder="Type text...">${escapeHtml(c.text)}</textarea>
         <div class="ctrl-row">
@@ -796,39 +884,56 @@ export class TesselatorStudio {
               .join('')}
           </select>
         </div>
+        ${sliderGrid}
+        ${
+          showAlign || showValign
+            ? `<div class="inline-pair">
+                ${
+                  showAlign
+                    ? `<div class="ctrl-row">
+                        <div class="ctrl-label"><span>ALIGN</span></div>
+                        <div class="seg-row">
+                          <button type="button" class="seg-btn${c.align === 'left' ? ' active' : ''}" data-talign="left">L</button>
+                          <button type="button" class="seg-btn${c.align === 'center' ? ' active' : ''}" data-talign="center">C</button>
+                          <button type="button" class="seg-btn${c.align === 'right' ? ' active' : ''}" data-talign="right">R</button>
+                        </div>
+                      </div>`
+                    : ''
+                }
+                ${
+                  showValign
+                    ? `<div class="ctrl-row">
+                        <div class="ctrl-label"><span>VERTICAL</span></div>
+                        <div class="seg-row">
+                          <button type="button" class="seg-btn${c.valign === 'top' ? ' active' : ''}" data-tvalign="top">TOP</button>
+                          <button type="button" class="seg-btn${c.valign === 'middle' ? ' active' : ''}" data-tvalign="middle">MID</button>
+                          <button type="button" class="seg-btn${c.valign === 'bottom' ? ' active' : ''}" data-tvalign="bottom">BOT</button>
+                        </div>
+                      </div>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
         <div class="inline-pair">
-          ${renderNumSlider({ id: 'tsize', label: 'SIZE', value: c.sizePct, min: 1.0, max: 16, hardMin: 0.5, hardMax: 40, step: 0.1, decimals: 1, unit: '%' })}
-          ${renderNumSlider({ id: 'ttrack', label: 'TRACKING', value: c.trackingEm, min: -0.08, max: 0.24, hardMin: -0.25, hardMax: 1.0, step: 0.01, decimals: 2, unit: 'em' })}
-        </div>
-        <div class="inline-pair">
-          ${renderNumSlider({ id: 'tlead', label: 'LEADING', value: c.lineHeight, min: 0.8, max: 1.8, hardMin: 0.5, hardMax: 3.0, step: 0.01, decimals: 2 })}
-          ${renderNumSlider({ id: 'techo', label: 'ECHO STACK', value: c.echoCount, min: 1, max: 4, hardMin: 1, hardMax: 8, step: 1, unit: '×' })}
-        </div>
-        <div class="inline-pair">
-          <div class="seg-row">
-            <button type="button" class="seg-btn${c.align === 'left' ? ' active' : ''}" data-talign="left">L</button>
-            <button type="button" class="seg-btn${c.align === 'center' ? ' active' : ''}" data-talign="center">C</button>
-            <button type="button" class="seg-btn${c.align === 'right' ? ' active' : ''}" data-talign="right">R</button>
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>INK</span></div>
+            <div class="seg-row">
+              ${(['ink', 'paper', 'spot'] as ColorRole[])
+                .map(
+                  (r) =>
+                    `<button type="button" class="seg-btn${c.ink === r ? ' active' : ''}" data-tink="${r}">${r.toUpperCase()}</button>`
+                )
+                .join('')}
+            </div>
           </div>
-          <div class="seg-row">
-            <button type="button" class="seg-btn${c.valign === 'top' ? ' active' : ''}" data-tvalign="top">TOP</button>
-            <button type="button" class="seg-btn${c.valign === 'middle' ? ' active' : ''}" data-tvalign="middle">MID</button>
-            <button type="button" class="seg-btn${c.valign === 'bottom' ? ' active' : ''}" data-tvalign="bottom">BOT</button>
-          </div>
-        </div>
-        <div class="inline-pair">
-          <div class="seg-row">
-            ${(['ink', 'paper', 'spot'] as ColorRole[])
-              .map(
-                (r) =>
-                  `<button type="button" class="seg-btn${c.ink === r ? ' active' : ''}" data-tink="${r}">${r.toUpperCase()}</button>`
-              )
-              .join('')}
-          </div>
-          <div class="seg-row">
-            <button type="button" class="seg-btn${c.uppercase ? ' active' : ''}" id="btn-tcaps">CAPS</button>
-            <button type="button" class="seg-btn${c.outlineOnly ? ' active' : ''}" id="btn-toutline">OUTL</button>
-            <button type="button" class="seg-btn${c.weight >= 700 ? ' active' : ''}" id="btn-tbold">BOLD</button>
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>STYLE</span></div>
+            <div class="seg-row">
+              <button type="button" class="seg-btn${c.uppercase ? ' active' : ''}" id="btn-tcaps">CAPS</button>
+              <button type="button" class="seg-btn${c.outlineOnly ? ' active' : ''}" id="btn-toutline">OUTL</button>
+              <button type="button" class="seg-btn${c.weight >= 700 ? ' active' : ''}" id="btn-tbold">BOLD</button>
+            </div>
           </div>
         </div>
         <div class="ctrl-row">
@@ -850,6 +955,46 @@ export class TesselatorStudio {
         </div>
       `;
     } else if (c.kind === 'primitive') {
+      const variants = PRIM_VARIANTS[c.primitiveId];
+      const showDir =
+        c.primitiveId === 'stripes' ||
+        c.primitiveId === 'meter' ||
+        (c.primitiveId === 'circles' && c.variant === 0);
+      const showFillToggle = c.primitiveId === 'circles';
+      const showCount =
+        c.primitiveId !== 'x-cross' && !(c.primitiveId === 'meter' && c.variant === 1);
+      const showStrokeOrFill =
+        c.primitiveId === 'meter' ||
+        c.primitiveId === 'x-cross' ||
+        c.primitiveId === 'circles' ||
+        c.primitiveId === 'hatch' ||
+        (c.primitiveId === 'checker' && c.variant === 1);
+
+      const primSliders: string[] = [];
+      if (showCount) {
+        primSliders.push(
+          renderNumSlider({ id: 'pcount', label: 'COUNT', value: c.count, min: 2, max: 28, hardMin: 1, hardMax: 80, step: 1 })
+        );
+      }
+      if (showStrokeOrFill) {
+        primSliders.push(
+          c.primitiveId === 'meter'
+            ? renderNumSlider({
+                id: 'psw',
+                label: 'FILL',
+                value: Math.round(Math.max(0, Math.min(100, c.strokeWidth * 10))),
+                min: 0,
+                max: 100,
+                hardMin: 0,
+                hardMax: 100,
+                step: 1,
+                decimals: 0,
+                unit: '%',
+              })
+            : renderNumSlider({ id: 'psw', label: 'STROKE', value: c.strokeWidth, min: 0.5, max: 10, hardMin: 0.2, hardMax: 32, step: 0.1, decimals: 1, unit: 'px' })
+        );
+      }
+
       modeBody = `
         <div class="ctrl-row">
           <div class="ctrl-label"><span>STRUCTURAL PRIMITIVE</span></div>
@@ -871,37 +1016,51 @@ export class TesselatorStudio {
               .join('')}
           </div>
         </div>
-        <div class="inline-pair">
-          <div class="seg-row">
-            <button type="button" class="seg-btn${c.variant === 0 ? ' active' : ''}" data-pvar="0">V1</button>
-            <button type="button" class="seg-btn${c.variant === 1 ? ' active' : ''}" data-pvar="1">V2</button>
-            <button type="button" class="seg-btn${c.variant === 2 ? ' active' : ''}" data-pvar="2">V3</button>
-          </div>
-          <div class="seg-row">
-            <button type="button" class="seg-btn${c.direction === 'h' ? ' active' : ''}" data-pdir="h">H</button>
-            <button type="button" class="seg-btn${c.direction === 'v' ? ' active' : ''}" data-pdir="v">V</button>
-            <button type="button" class="seg-btn${c.filled ? ' active' : ''}" id="btn-pfill">FILL</button>
-          </div>
-        </div>
-        <div class="inline-pair">
-          ${renderNumSlider({ id: 'pcount', label: 'COUNT', value: c.count, min: 2, max: 28, hardMin: 1, hardMax: 80, step: 1 })}
-          ${
-            c.primitiveId === 'meter'
-              ? renderNumSlider({
-                  id: 'psw',
-                  label: 'FILL',
-                  value: Math.round(Math.max(0, Math.min(100, c.strokeWidth * 10))),
-                  min: 0,
-                  max: 100,
-                  hardMin: 0,
-                  hardMax: 100,
-                  step: 1,
-                  decimals: 0,
-                  unit: '%',
-                })
-              : renderNumSlider({ id: 'psw', label: 'STROKE', value: c.strokeWidth, min: 0.5, max: 10, hardMin: 0.2, hardMax: 32, step: 0.1, decimals: 1, unit: 'px' })
-          }
-        </div>
+        ${
+          variants
+            ? `<div class="ctrl-row">
+                <div class="ctrl-label"><span>STYLE</span></div>
+                <div class="seg-row${variants.length === 2 ? ' cols-2' : ''}">
+                  ${variants
+                    .map(
+                      (lbl, idx) =>
+                        `<button type="button" class="seg-btn${c.variant === idx ? ' active' : ''}" data-pvar="${idx}">${lbl}</button>`
+                    )
+                    .join('')}
+                </div>
+              </div>`
+            : ''
+        }
+        ${
+          showDir || showFillToggle
+            ? `<div class="inline-pair">
+                ${
+                  showDir
+                    ? `<div class="ctrl-row">
+                        <div class="ctrl-label"><span>ORIENTATION</span></div>
+                        <div class="seg-row cols-2">
+                          <button type="button" class="seg-btn${c.direction === 'h' ? ' active' : ''}" data-pdir="h">HORIZ</button>
+                          <button type="button" class="seg-btn${c.direction === 'v' ? ' active' : ''}" data-pdir="v">VERT</button>
+                        </div>
+                      </div>`
+                    : ''
+                }
+                ${
+                  showFillToggle
+                    ? `<div class="ctrl-row">
+                        <div class="ctrl-label"><span>SOLID</span></div>
+                        <button type="button" class="seg-btn${c.filled ? ' active' : ''}" id="btn-pfill">${c.filled ? 'FILLED' : 'OUTLINE'}</button>
+                      </div>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
+        ${
+          primSliders.length > 0
+            ? `<div class="${primSliders.length === 2 ? 'inline-pair' : ''}">${primSliders.join('')}</div>`
+            : ''
+        }
         <div class="ctrl-row">
           <div class="ctrl-label"><span>PRIMITIVE INK</span></div>
           <div class="seg-row">
@@ -1143,6 +1302,8 @@ export class TesselatorStudio {
       this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-prim]').forEach((btn) => {
         btn.addEventListener('click', () => {
           c.primitiveId = btn.dataset.prim as StructuralPrimitiveId;
+          const vars = PRIM_VARIANTS[c.primitiveId];
+          if (vars && c.variant >= vars.length) c.variant = 0;
           this.renderCellInspector();
           this.scheduleRender();
         });
@@ -1386,7 +1547,9 @@ export class TesselatorStudio {
 
   private async refreshBenchPlates(): Promise<void> {
     const all = await listBenchAssets();
-    this.benchPlates = all.filter((a) => Boolean(a.blob));
+    this.benchPlates = all.filter(
+      (a) => Boolean(a.blob) && !(a.fromApp === 'tesselator' && a.kind === 'cover-preview')
+    );
     const sel = this.getSelectedCell();
     if (sel?.content.kind === 'plate') this.renderCellInspector();
   }

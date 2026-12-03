@@ -439,6 +439,19 @@
   font-size: 9px;
   color: var(--accent-signal);
   letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.section-chev {
+  font-size: 10px;
+  color: var(--ink-muted);
+  transition: transform 0.12s ease;
+  display: inline-block;
+  margin-left: 4px;
+}
+
+.section.collapsed .section-chev {
+  transform: rotate(-90deg);
 }
 
 .section-body {
@@ -735,6 +748,8 @@ input[type='range'] {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: 112px;
+  overflow-y: auto;
 }
 
 .tray-row {
