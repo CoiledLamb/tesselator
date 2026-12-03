@@ -229,3 +229,57 @@ export function shuffleTreeRatios(node: GridNode, seedRng: () => number): GridNo
     b: shuffleTreeRatios(node.b, seedRng),
   };
 }
+
+/**
+ * Randomly re-partitions the entire BSP tree (axes, groupings, order & ratios)
+ * while preserving every existing leaf cell and its content.
+ */
+export function randomizeBspPartition(
+  root: GridNode,
+  width: number,
+  height: number,
+  rng: () => number,
+  showRules = true
+): GridNode {
+  const leaves = listCells(root).slice();
+  if (leaves.length <= 1) return root;
+
+  // Fisher-Yates shuffle of existing cells
+  for (let i = leaves.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = leaves[i];
+    leaves[i] = leaves[j];
+    leaves[j] = tmp;
+  }
+
+  const build = (items: LeafCell[], w: number, h: number): GridNode => {
+    if (items.length === 1) return items[0];
+
+    // Weight split axis by current region aspect ratio with ~28% creative surprise
+    let verticalProb = 0.5;
+    if (w > h * 1.2) verticalProb = 0.74;
+    else if (h > w * 1.2) verticalProb = 0.26;
+    const axis: 'h' | 'v' = rng() < verticalProb ? 'v' : 'h';
+
+    const cut = 1 + Math.floor(rng() * (items.length - 1));
+    const leftItems = items.slice(0, cut);
+    const rightItems = items.slice(cut);
+
+    const baseRatio = cut / items.length;
+    const jitter = (rng() - 0.5) * 0.22;
+    const ratio = Math.max(0.2, Math.min(0.8, baseRatio + jitter));
+
+    const a =
+      axis === 'v'
+        ? build(leftItems, w * ratio, h)
+        : build(leftItems, w, h * ratio);
+    const b =
+      axis === 'v'
+        ? build(rightItems, w * (1 - ratio), h)
+        : build(rightItems, w, h * (1 - ratio));
+
+    return createSplitNode(axis, ratio, a, b, showRules);
+  };
+
+  return build(leaves, Math.max(100, width), Math.max(100, height));
+}

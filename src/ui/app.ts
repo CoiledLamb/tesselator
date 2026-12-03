@@ -11,7 +11,7 @@ import {
 import { BENCH_FORMATS, BenchFormatId } from 'brutalbench/formats';
 import { copyTextToClipboard, downloadTextFile } from 'brutalbench/io';
 import { BENCH_PALETTES, BenchPaletteId } from 'brutalbench/palettes';
-import { bindStudioShortcuts } from 'brutalbench/shortcuts';
+import { bindStudioShortcuts, isEditableTarget } from 'brutalbench/shortcuts';
 import { mountBrandSwitcher } from 'brutalbench/switcher';
 import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
 import { attachDropzoneScrim, showBenchToast } from 'brutalbench/toast';
@@ -28,8 +28,8 @@ import {
   findCell,
   findParentSplit,
   listCells,
+  randomizeBspPartition,
   removeCellFromTree,
-  shuffleTreeRatios,
   splitCellInTree,
   swapSplitChildren,
   toggleSplitRule,
@@ -194,6 +194,9 @@ export class TesselatorStudio {
   private lastCells: ComputedCell[] = [];
   private lastDividers: ComputedDivider[] = [];
   private renderScheduled = false;
+  private history: string[] = [];
+  private historyIndex = -1;
+  private historyDebounceTimer: number | null = null;
   private viewport!: ViewportController;
 
   // Cached DOM nodes
@@ -204,6 +207,8 @@ export class TesselatorStudio {
   private zoomReadoutEl!: HTMLElement;
   private hudDimEl!: HTMLElement;
   private hudCellsEl!: HTMLElement;
+  private undoBtnEl!: HTMLButtonElement;
+  private redoBtnEl!: HTMLButtonElement;
   private themeBtnEl!: HTMLButtonElement;
   private pngScaleBtnEl!: HTMLButtonElement;
   private formatBodyEl!: HTMLElement;
@@ -223,7 +228,8 @@ export class TesselatorStudio {
     this.bindGlobalEvents();
     this.renderFormatInspector();
     this.renderCellInspector();
-    this.scheduleRender(true);
+    this.commitHistory(true);
+    this.scheduleRender(true, false);
 
     initBenchTheme((next) => {
       this.theme = next;
@@ -232,7 +238,7 @@ export class TesselatorStudio {
 
     void hydrateStudioFonts().then(() => {
       this.renderCellInspector();
-      this.scheduleRender();
+      this.scheduleRender(false, false);
     });
 
     void this.initBenchHandoff();
@@ -270,11 +276,13 @@ export class TesselatorStudio {
           <section class="stage-column">
             <div class="stage-toolbar">
               <div class="stage-toolbar-left">
+                <button class="tool-btn" id="btn-undo" title="Undo (Ctrl+Z)" disabled>↶</button>
+                <button class="tool-btn" id="btn-redo" title="Redo (Ctrl+Shift+Z)" disabled>↷</button>
                 <button class="tool-btn" id="btn-split-h" title="Split selected cell horizontally (H)">SPLIT H [H]</button>
                 <button class="tool-btn" id="btn-split-v" title="Split selected cell vertically (V)">SPLIT V [V]</button>
                 <button class="tool-btn" id="btn-swap-cell" title="Swap selected cell with its sibling (S)">SWAP [S]</button>
                 <button class="tool-btn" id="btn-del-cell" title="Remove selected cell & expand sibling (Del)">DEL</button>
-                <button class="tool-btn" id="btn-shuffle" title="Shuffle split ratios (R)">SHUFFLE [R]</button>
+                <button class="tool-btn" id="btn-shuffle" title="Randomize BSP grid partitioning (R)">SHUFFLE [R]</button>
                 <button class="tool-btn" id="btn-load-json" title="Load .tesselator.json project">LOAD ↑</button>
               </div>
               <div class="stage-toolbar-right">
@@ -363,6 +371,8 @@ export class TesselatorStudio {
     this.zoomReadoutEl = this.q('#zoom-readout');
     this.hudDimEl = this.q('#hud-dim');
     this.hudCellsEl = this.q('#hud-cells');
+    this.undoBtnEl = this.q('#btn-undo') as HTMLButtonElement;
+    this.redoBtnEl = this.q('#btn-redo') as HTMLButtonElement;
     this.themeBtnEl = this.q('#btn-theme') as HTMLButtonElement;
     this.pngScaleBtnEl = this.q('#btn-png-scale') as HTMLButtonElement;
     this.formatBodyEl = this.q('#sec-format');
@@ -419,14 +429,13 @@ export class TesselatorStudio {
     });
 
     // Stage toolbar actions
+    this.undoBtnEl.addEventListener('click', () => this.undo());
+    this.redoBtnEl.addEventListener('click', () => this.redo());
     this.q('#btn-split-h').addEventListener('click', () => this.splitSelected('h'));
     this.q('#btn-split-v').addEventListener('click', () => this.splitSelected('v'));
     this.q('#btn-swap-cell').addEventListener('click', () => this.swapSelectedParent());
     this.q('#btn-del-cell').addEventListener('click', () => this.deleteSelectedCell());
-    this.q('#btn-shuffle').addEventListener('click', () => {
-      this.doc.root = shuffleTreeRatios(this.doc.root, Math.random);
-      this.scheduleRender();
-    });
+    this.q('#btn-shuffle').addEventListener('click', () => this.shuffleBspGrid());
     this.q('#btn-crop-marks').addEventListener('click', () => {
       this.doc.showCropMarks = !this.doc.showCropMarks;
       this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
@@ -570,8 +579,7 @@ export class TesselatorStudio {
       } else if (ev.key === 's' || ev.key === 'S') {
         this.swapSelectedParent();
       } else if (ev.key === 'r' || ev.key === 'R') {
-        this.doc.root = shuffleTreeRatios(this.doc.root, Math.random);
-        this.scheduleRender();
+        this.shuffleBspGrid();
       } else if (ev.key === 'Delete' || ev.key === 'Backspace') {
         this.deleteSelectedCell();
       } else if (ev.key === '0') {
@@ -584,7 +592,104 @@ export class TesselatorStudio {
       }
     });
 
+    // Undo / Redo (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y) outside text inputs
+    window.addEventListener('keydown', (ev) => {
+      if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+      if (isEditableTarget(ev.target)) return;
+      const k = ev.key.toLowerCase();
+      if (k === 'z' && !ev.shiftKey) {
+        ev.preventDefault();
+        this.undo();
+      } else if ((k === 'z' && ev.shiftKey) || k === 'y') {
+        ev.preventDefault();
+        this.redo();
+      }
+    });
+
     window.addEventListener('resize', () => this.viewport.fit());
+  }
+
+  private syncHistoryButtons(): void {
+    this.undoBtnEl.disabled = this.historyIndex <= 0;
+    this.redoBtnEl.disabled = this.historyIndex >= this.history.length - 1;
+  }
+
+  private commitHistory(immediate = true): void {
+    const push = () => {
+      const snap = JSON.stringify({ doc: this.doc, selectedCellId: this.selectedCellId });
+      if (this.history[this.historyIndex] === snap) return;
+      this.history = this.history.slice(0, this.historyIndex + 1);
+      this.history.push(snap);
+      if (this.history.length > 60) {
+        this.history.shift();
+      }
+      this.historyIndex = this.history.length - 1;
+      this.syncHistoryButtons();
+    };
+
+    if (this.historyDebounceTimer !== null) {
+      window.clearTimeout(this.historyDebounceTimer);
+      this.historyDebounceTimer = null;
+    }
+
+    if (immediate) {
+      push();
+    } else {
+      this.historyDebounceTimer = window.setTimeout(() => {
+        this.historyDebounceTimer = null;
+        push();
+      }, 260);
+    }
+  }
+
+  private applyHistoryAt(index: number): void {
+    if (index < 0 || index >= this.history.length) return;
+    if (this.historyDebounceTimer !== null) {
+      window.clearTimeout(this.historyDebounceTimer);
+      this.historyDebounceTimer = null;
+    }
+    this.historyIndex = index;
+    const parsed = JSON.parse(this.history[index]) as {
+      doc: TesselDocument;
+      selectedCellId: string;
+    };
+    this.doc = parsed.doc;
+    this.selectedCellId = parsed.selectedCellId;
+    this.syncSkeletonTabs();
+    this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
+    this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
+    this.renderFormatInspector();
+    this.renderCellInspector();
+    this.syncHistoryButtons();
+    this.scheduleRender(false, false);
+  }
+
+  private undo(): void {
+    // Flush any pending debounced edit first so Undo steps back from the latest change
+    if (this.historyDebounceTimer !== null) {
+      this.commitHistory(true);
+    }
+    if (this.historyIndex <= 0) return;
+    this.applyHistoryAt(this.historyIndex - 1);
+  }
+
+  private redo(): void {
+    if (this.historyIndex >= this.history.length - 1) return;
+    this.applyHistoryAt(this.historyIndex + 1);
+  }
+
+  private shuffleBspGrid(): void {
+    const dim = getDocDimensions(this.doc);
+    const showRules = this.doc.ruleWidth > 0.05;
+    this.doc.root = randomizeBspPartition(
+      this.doc.root,
+      dim.width - this.doc.outerMargin * 2,
+      dim.height - this.doc.outerMargin * 2,
+      Math.random,
+      showRules
+    );
+    this.commitHistory(true);
+    this.scheduleRender(false, false);
   }
 
   private loadSkeleton(id: SkeletonId): void {
@@ -595,7 +700,7 @@ export class TesselatorStudio {
     this.syncSkeletonTabs();
     this.renderFormatInspector();
     this.renderCellInspector();
-    this.scheduleRender(true);
+    this.scheduleRender(true, 'immediate');
   }
 
   private syncSkeletonTabs(): void {
@@ -611,7 +716,7 @@ export class TesselatorStudio {
     this.doc.root = res.root;
     this.selectedCellId = res.newCellId;
     this.renderCellInspector();
-    this.scheduleRender();
+    this.scheduleRender(false, 'immediate');
   }
 
   private swapSelectedParent(): void {
@@ -620,7 +725,7 @@ export class TesselatorStudio {
     const parent = findParentSplit(this.doc.root, cell.id);
     if (!parent) return;
     this.doc.root = swapSplitChildren(this.doc.root, parent.id);
-    this.scheduleRender();
+    this.scheduleRender(false, 'immediate');
   }
 
   private deleteSelectedCell(): void {
@@ -635,7 +740,7 @@ export class TesselatorStudio {
     const remaining = listCells(this.doc.root);
     this.selectedCellId = remaining[0].id;
     this.renderCellInspector();
-    this.scheduleRender();
+    this.scheduleRender(false, 'immediate');
   }
 
   private async handleFontFiles(files: FileList | File[]): Promise<void> {
@@ -1409,7 +1514,15 @@ export class TesselatorStudio {
 
   /* ==================== LIVE STAGE RENDER & DRAGGABLE DIVIDERS ==================== */
 
-  private scheduleRender(fitAfter = false): void {
+  private scheduleRender(
+    fitAfter = false,
+    recordHistory: 'immediate' | 'debounced' | false = 'debounced'
+  ): void {
+    if (recordHistory === 'immediate') {
+      this.commitHistory(true);
+    } else if (recordHistory === 'debounced') {
+      this.commitHistory(false);
+    }
     if (this.renderScheduled) return;
     this.renderScheduled = true;
     requestAnimationFrame(() => {
@@ -1479,7 +1592,7 @@ export class TesselatorStudio {
       bar.addEventListener('dblclick', (ev) => {
         ev.stopPropagation();
         this.doc.root = toggleSplitRule(this.doc.root, d.splitId);
-        this.scheduleRender();
+        this.scheduleRender(false, 'immediate');
       });
 
       bar.addEventListener('pointerdown', (ev) => {
@@ -1490,19 +1603,22 @@ export class TesselatorStudio {
         const startRatio = d.ratio;
         const startClient = d.axis === 'v' ? ev.clientX : ev.clientY;
         const span = Math.max(20, (d.axis === 'v' ? d.parentRect.w : d.parentRect.h) - this.doc.gutter);
+        let moved = false;
 
         const onMove = (me: PointerEvent) => {
           const zoom = this.viewport.getState().zoom || 1;
           const delta = ((d.axis === 'v' ? me.clientX : me.clientY) - startClient) / zoom;
+          if (Math.abs(delta) > 1) moved = true;
           const nextRatio = startRatio + delta / span;
           this.doc.root = updateSplitRatio(this.doc.root, d.splitId, nextRatio);
-          this.scheduleRender();
+          this.scheduleRender(false, false);
         };
 
         const onUp = () => {
           bar.classList.remove('dragging');
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
+          if (moved) this.commitHistory(true);
         };
 
         window.addEventListener('pointermove', onMove);
@@ -1535,6 +1651,10 @@ export class TesselatorStudio {
       void getBenchAsset(ev.id).then((asset) => {
         if (!asset?.blob) return;
         const url = URL.createObjectURL(asset.blob);
+        if (asset.kind === 'plate-image') {
+          this.placePlateUrlInSelectedCell(url, asset.label);
+          return;
+        }
         showBenchToast(`RECEIVED FROM ${asset.fromApp.toUpperCase()}: ${asset.label}`, {
           tone: 'signal',
           actionLabel: 'PLACE IN CELL',
