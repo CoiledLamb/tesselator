@@ -1,4 +1,4 @@
-import bookDragonUrl from '../assets/book-dragon.jpg';
+import bookDragonUrl from '../assets/book-dragon.png';
 import sleeveSpectrumUrl from '../assets/sleeve-spectrum.jpg';
 import zineEclipseUrl from '../assets/zine-eclipse.jpg';
 import type {
@@ -531,7 +531,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
         label: 'HEIGHWAY DRAGON CURVE',
         src: bookDragonUrl,
         fit: 'contain',
-        multiplyKnockout: true,
+        multiplyKnockout: false,
       }),
     });
 
