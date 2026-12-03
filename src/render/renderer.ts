@@ -320,15 +320,13 @@ export function buildTesselSvg(
         const dx = inner.x + (inner.w - dw) * 0.5 + c.panX * inner.w;
         const dy = inner.y + (inner.h - dh) * 0.5 + c.panY * inner.h;
         const par = c.fit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet';
-        const styles: string[] = [];
-        if (c.multiplyKnockout) styles.push('mix-blend-mode:multiply');
-        if (c.invert) styles.push('filter:invert(1)');
-        const styleAttr = styles.length > 0 ? ` style="${styles.join(';')}"` : '';
+        const groupStyle = c.multiplyKnockout ? ' style="mix-blend-mode:multiply"' : '';
+        const imgStyle = c.invert ? ' style="filter:invert(1)"' : '';
         const flipTransform = c.flipX
           ? ` transform="translate(${f(inner.x * 2 + inner.w)} 0) scale(-1 1)"`
           : '';
         pieces.push(
-          `<g clip-path="url(#${clipId})"><image href="${escapeXml(c.src)}" x="${f(dx)}" y="${f(dy)}" width="${f(dw)}" height="${f(dh)}" preserveAspectRatio="${par}"${flipTransform}${styleAttr}/></g>`
+          `<g clip-path="url(#${clipId})"${groupStyle}><image href="${escapeXml(c.src)}" x="${f(dx)}" y="${f(dy)}" width="${f(dw)}" height="${f(dh)}" preserveAspectRatio="${par}"${flipTransform}${imgStyle}/></g>`
         );
       } else if (!opts?.forExport) {
         // Subtle dashed plate drop guide on stage (excluded on export)

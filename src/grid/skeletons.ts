@@ -1,5 +1,5 @@
 import bookDragonUrl from '../assets/book-dragon.png';
-import sleeveSpectrumUrl from '../assets/sleeve-spectrum.jpg';
+import sleeveSpectrumUrl from '../assets/sleeve-spectrum.png';
 import zineEclipseUrl from '../assets/zine-eclipse.jpg';
 import type {
   PlateContent,
@@ -393,7 +393,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
         label: 'CRT SPECTRUM TRACE',
         src: sleeveSpectrumUrl,
         fit: 'cover',
-        multiplyKnockout: true,
+        multiplyKnockout: false,
         backdrop: 'none',
       }),
     });
