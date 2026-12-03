@@ -298,7 +298,6 @@ export class TesselatorStudio {
               <button class="mode-tab${s.id === this.doc.skeletonId ? ' active' : ''}" data-skel="${s.id}" title="${s.tagline}">
                 <span class="code">${s.code}</span>
                 <span>${s.shortName}</span>
-                <span class="draft-dot" title="Saved draft"></span>
               </button>`
             ).join('')}
           </nav>
