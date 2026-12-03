@@ -1,13 +1,57 @@
 import { downloadBlob, downloadTextFile } from 'brutalbench/io';
 import { listCells } from '../grid/tree';
 import { buildEmbeddedFontCss } from '../engine/fonts';
-import type { TesselDocument } from '../types';
+import type { GridNode, TesselDocument } from '../types';
 import { buildTesselSvg } from './renderer';
+
+const dataUrlCache = new Map<string, string>();
 
 function collectUsedFontFamilies(doc: TesselDocument): string[] {
   return listCells(doc.root)
     .filter((c) => c.content.kind === 'type')
     .map((c) => (c.content.kind === 'type' ? c.content.fontFamily : ''));
+}
+
+async function srcToDataUrl(src: string): Promise<string> {
+  if (!src || src.startsWith('data:')) return src;
+  const cached = dataUrlCache.get(src);
+  if (cached) return cached;
+  try {
+    const res = await fetch(src);
+    const blob = await res.blob();
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    if (dataUrl) {
+      dataUrlCache.set(src, dataUrl);
+      return dataUrl;
+    }
+  } catch {
+    // Keep original src if fetch fails
+  }
+  return src;
+}
+
+async function inlineNodePlates(node: GridNode): Promise<GridNode> {
+  if (node.kind === 'split') {
+    const [a, b] = await Promise.all([inlineNodePlates(node.a), inlineNodePlates(node.b)]);
+    return { ...node, a, b };
+  }
+  if (node.content.kind === 'plate' && node.content.src) {
+    const inlined = await srcToDataUrl(node.content.src);
+    if (inlined !== node.content.src) {
+      return { ...node, content: { ...node.content, src: inlined } };
+    }
+  }
+  return node;
+}
+
+export async function inlineDocumentPlates(doc: TesselDocument): Promise<TesselDocument> {
+  const root = await inlineNodePlates(doc.root);
+  return { ...doc, root };
 }
 
 export async function renderSvgStringToPngBlob(
@@ -47,38 +91,42 @@ export async function renderSvgStringToPngBlob(
   }
 }
 
-export function exportTesselSvg(
+export async function buildSelfContainedSvg(
   doc: TesselDocument,
   opts?: { embedCustomFonts?: boolean; usePhysicalUnits?: boolean }
-): void {
+): Promise<{ svg: string; width: number; height: number }> {
+  const inlined = await inlineDocumentPlates(doc);
   const embeddedFontCss = opts?.embedCustomFonts
-    ? buildEmbeddedFontCss(collectUsedFontFamilies(doc))
+    ? buildEmbeddedFontCss(collectUsedFontFamilies(inlined))
     : '';
-  const { svg } = buildTesselSvg(doc, {
+  return buildTesselSvg(inlined, {
     embeddedFontCss,
     usePhysicalUnits: opts?.usePhysicalUnits ?? true,
     forExport: true,
   });
+}
+
+export async function exportTesselSvg(
+  doc: TesselDocument,
+  opts?: { embedCustomFonts?: boolean; usePhysicalUnits?: boolean }
+): Promise<void> {
+  const { svg } = await buildSelfContainedSvg(doc, opts);
   downloadTextFile(`tesselator-${doc.skeletonId}.svg`, svg, 'image/svg+xml;charset=utf-8');
 }
 
 export async function exportTesselPng(doc: TesselDocument, scale: number): Promise<void> {
-  const embeddedFontCss = buildEmbeddedFontCss(collectUsedFontFamilies(doc));
-  const { svg, width, height } = buildTesselSvg(doc, {
-    embeddedFontCss,
+  const { svg, width, height } = await buildSelfContainedSvg(doc, {
+    embedCustomFonts: true,
     usePhysicalUnits: false,
-    forExport: true,
   });
   const blob = await renderSvgStringToPngBlob(svg, width, height, scale);
   downloadBlob(`tesselator-${doc.skeletonId}-${scale}x.png`, blob);
 }
 
 export async function renderPosterPreviewBlobForBench(doc: TesselDocument): Promise<Blob> {
-  const embeddedFontCss = buildEmbeddedFontCss(collectUsedFontFamilies(doc));
-  const { svg, width, height } = buildTesselSvg(doc, {
-    embeddedFontCss,
+  const { svg, width, height } = await buildSelfContainedSvg(doc, {
+    embedCustomFonts: true,
     usePhysicalUnits: false,
-    forExport: true,
   });
   return renderSvgStringToPngBlob(svg, width, height, 1.35);
 }

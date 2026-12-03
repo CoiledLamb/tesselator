@@ -721,6 +721,31 @@ input[type='range'] {
   gap: 6px;
 }
 
+.custom-dim-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.custom-dim-row .seg-btn {
+  padding: 4px 8px;
+}
+
+.custom-dim-row .ctrl-num-wrap {
+  flex: 1;
+  justify-content: space-between;
+}
+
+.custom-dim-row .ctrl-num {
+  width: 44px;
+}
+
+.plate-upload-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px;
+}
+
 .toggle-line {
   display: flex;
   align-items: center;

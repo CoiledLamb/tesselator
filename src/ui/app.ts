@@ -37,8 +37,10 @@ import {
   updateSplitRatio,
 } from '../grid/tree';
 import {
+  buildSelfContainedSvg,
   exportTesselPng,
   exportTesselSvg,
+  inlineDocumentPlates,
   renderPosterPreviewBlobForBench,
 } from '../render/exporter';
 import { buildTesselSvg, getDocDimensions, resolveTesselColors } from '../render/renderer';
@@ -514,15 +516,20 @@ export class TesselatorStudio {
       this.scheduleRender();
     });
 
-    // Exports & JSON
-    this.q('#btn-copy-svg').addEventListener('click', () => {
-      const { svg } = buildTesselSvg(this.doc, { forExport: true });
-      void copyTextToClipboard(svg).then((ok) =>
-        showBenchToast(ok ? 'COPIED EDITABLE SVG TO CLIPBOARD' : 'COPY FAILED')
-      );
+    // Exports & JSON (self-contained with inlined plate data URIs)
+    this.q('#btn-copy-svg').addEventListener('click', async () => {
+      const { svg } = await buildSelfContainedSvg(this.doc, {
+        embedCustomFonts: this.embedFontsInSvg,
+        usePhysicalUnits: true,
+      });
+      const ok = await copyTextToClipboard(svg);
+      showBenchToast(ok ? 'COPIED SELF-CONTAINED SVG TO CLIPBOARD' : 'COPY FAILED');
     });
-    this.q('#btn-dl-svg').addEventListener('click', () => {
-      exportTesselSvg(this.doc, { embedCustomFonts: this.embedFontsInSvg, usePhysicalUnits: true });
+    this.q('#btn-dl-svg').addEventListener('click', async () => {
+      await exportTesselSvg(this.doc, {
+        embedCustomFonts: this.embedFontsInSvg,
+        usePhysicalUnits: true,
+      });
       showBenchToast('EXPORTED .SVG POSTER', { tone: 'signal' });
     });
     this.q('#btn-dl-png').addEventListener('click', async () => {
@@ -538,13 +545,14 @@ export class TesselatorStudio {
       this.pngScaleBtnEl.textContent = `${this.pngScale}×`;
     });
 
-    this.q('#btn-save-json').addEventListener('click', () => {
+    this.q('#btn-save-json').addEventListener('click', async () => {
+      const portable = await inlineDocumentPlates(this.doc);
       downloadTextFile(
         `tesselator-${this.doc.skeletonId}.tesselator.json`,
-        JSON.stringify(this.doc, null, 2),
+        JSON.stringify(portable, null, 2),
         'application/json'
       );
-      showBenchToast('SAVED .TESSELATOR.JSON PROJECT');
+      showBenchToast('SAVED PORTABLE .TESSELATOR.JSON PROJECT');
     });
     this.q('#btn-load-json').addEventListener('click', () => this.fileJsonInputEl.click());
     this.fileJsonInputEl.addEventListener('change', async () => {
@@ -628,9 +636,13 @@ export class TesselatorStudio {
       } else if (ev.key === '0') {
         this.viewport.fit();
       } else if (ev.key === 'c' || ev.key === 'C') {
-        const { svg } = buildTesselSvg(this.doc, { forExport: true });
-        void copyTextToClipboard(svg).then((ok) =>
-          showBenchToast(ok ? 'COPIED SVG TO CLIPBOARD' : 'COPY FAILED')
+        void buildSelfContainedSvg(this.doc, {
+          embedCustomFonts: this.embedFontsInSvg,
+          usePhysicalUnits: true,
+        }).then(({ svg }) =>
+          copyTextToClipboard(svg).then((ok) =>
+            showBenchToast(ok ? 'COPIED SELF-CONTAINED SVG TO CLIPBOARD' : 'COPY FAILED')
+          )
         );
       }
     });
@@ -914,8 +926,22 @@ export class TesselatorStudio {
   }
 
   private placeFileInSelectedCell(file: File): void {
-    const url = URL.createObjectURL(file);
-    this.placePlateUrlInSelectedCell(url, file.name.replace(/\.[^.]+$/, '').toUpperCase());
+    const label = file.name.replace(/\.[^.]+$/, '').toUpperCase();
+    // Inline <= 2.5 MB uploads as data URLs so they survive reloads & JSON save/load cleanly
+    if (file.size <= 2_500_000) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string' && reader.result) {
+          this.placePlateUrlInSelectedCell(reader.result, label);
+        }
+      };
+      reader.onerror = () => {
+        this.placePlateUrlInSelectedCell(URL.createObjectURL(file), label);
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+    this.placePlateUrlInSelectedCell(URL.createObjectURL(file), label);
   }
 
   private placePlateUrlInSelectedCell(src: string, label: string): void {
@@ -958,6 +984,19 @@ export class TesselatorStudio {
           (f) =>
             `<button type="button" class="seg-btn${this.doc.formatId === f.id ? ' active' : ''}" data-fmt="${f.id}" title="${f.printNote ?? f.label}">${f.label}</button>`
         ).join('')}
+      </div>
+      <div class="custom-dim-row">
+        <button type="button" class="seg-btn${this.doc.formatId === 'custom' ? ' active' : ''}" id="btn-fmt-custom">CUSTOM</button>
+        <label class="ctrl-num-wrap" title="Custom width (px)">
+          <span class="ctrl-unit">W</span>
+          <input type="number" class="ctrl-num" id="num-cw" min="240" max="4000" step="10" value="${dim.width}" />
+        </label>
+        <span class="ctrl-unit">×</span>
+        <label class="ctrl-num-wrap" title="Custom height (px)">
+          <span class="ctrl-unit">H</span>
+          <input type="number" class="ctrl-num" id="num-ch" min="240" max="4000" step="10" value="${dim.height}" />
+        </label>
+        <span class="ctrl-unit">px</span>
       </div>
       <div class="seg-row cols-2">
         <button type="button" class="seg-btn${this.embedFontsInSvg ? ' active' : ''}" id="btn-embed-f" title="Embed uploaded TTF/OTF fonts inside exported SVGs">EMBED TTF IN SVG</button>
@@ -1005,6 +1044,20 @@ export class TesselatorStudio {
         this.scheduleRender(true);
       });
     });
+
+    const applyCustomDims = () => {
+      const cw = Number(this.formatBodyEl.querySelector<HTMLInputElement>('#num-cw')?.value);
+      const ch = Number(this.formatBodyEl.querySelector<HTMLInputElement>('#num-ch')?.value);
+      if (!Number.isFinite(cw) || !Number.isFinite(ch)) return;
+      this.doc.customWidth = Math.max(240, Math.min(4000, Math.round(cw)));
+      this.doc.customHeight = Math.max(240, Math.min(4000, Math.round(ch)));
+      this.doc.formatId = 'custom';
+      this.renderFormatInspector();
+      this.scheduleRender(true);
+    };
+    this.formatBodyEl.querySelector('#btn-fmt-custom')?.addEventListener('click', applyCustomDims);
+    this.formatBodyEl.querySelector('#num-cw')?.addEventListener('change', applyCustomDims);
+    this.formatBodyEl.querySelector('#num-ch')?.addEventListener('change', applyCustomDims);
 
     this.formatBodyEl.querySelector('#btn-embed-f')?.addEventListener('click', () => {
       this.embedFontsInSvg = !this.embedFontsInSvg;
@@ -1184,10 +1237,11 @@ export class TesselatorStudio {
           </div>
           <div class="ctrl-row">
             <div class="ctrl-label"><span>STYLE</span></div>
-            <div class="seg-row">
-              <button type="button" class="seg-btn${c.uppercase ? ' active' : ''}" id="btn-tcaps">CAPS</button>
-              <button type="button" class="seg-btn${c.outlineOnly ? ' active' : ''}" id="btn-toutline">OUTL</button>
-              <button type="button" class="seg-btn${c.weight >= 700 ? ' active' : ''}" id="btn-tbold">BOLD</button>
+            <div class="seg-row cols-4">
+              <button type="button" class="seg-btn${c.uppercase ? ' active' : ''}" id="btn-tcaps" title="Uppercase">CAPS</button>
+              <button type="button" class="seg-btn${c.italic ? ' active' : ''}" id="btn-titalic" title="Italic">ITAL</button>
+              <button type="button" class="seg-btn${c.weight >= 700 ? ' active' : ''}" id="btn-tbold" title="Bold weight">BOLD</button>
+              <button type="button" class="seg-btn${c.outlineOnly ? ' active' : ''}" id="btn-toutline" title="Stroke outline only">OUTL</button>
             </div>
           </div>
         </div>
@@ -1338,7 +1392,10 @@ export class TesselatorStudio {
       `;
     } else if (c.kind === 'plate') {
       modeBody = `
-        <button type="button" class="full-btn" id="btn-plate-upload">UPLOAD IMAGE / SVG INTO CELL ↑</button>
+        <div class="${c.src ? 'plate-upload-row' : ''}">
+          <button type="button" class="full-btn" id="btn-plate-upload">${c.src ? 'REPLACE IMAGE / SVG ↑' : 'UPLOAD IMAGE / SVG INTO CELL ↑'}</button>
+          ${c.src ? `<button type="button" class="seg-btn" id="btn-plate-clear" title="Clear image from cell">CLEAR</button>` : ''}
+        </div>
         <div class="ctrl-row">
           <div class="ctrl-label"><span>BRUTALBENCH TRANSFER TRAY</span><strong>${this.benchPlates.length}</strong></div>
           <div class="tray-list">
@@ -1370,6 +1427,14 @@ export class TesselatorStudio {
           </div>
         </div>
         ${renderNumSlider({ id: 'pzoom', label: 'ZOOM', value: c.zoom, min: 0.4, max: 2.6, hardMin: 0.1, hardMax: 8.0, step: 0.01, decimals: 2, unit: '×' })}
+        ${
+          c.src
+            ? `<div class="inline-pair">
+                ${renderNumSlider({ id: 'ppanx', label: 'PAN X', value: Math.round(c.panX * 100), min: -60, max: 60, hardMin: -150, hardMax: 150, step: 1, decimals: 0, unit: '%' })}
+                ${renderNumSlider({ id: 'ppany', label: 'PAN Y', value: Math.round(c.panY * 100), min: -60, max: 60, hardMin: -150, hardMax: 150, step: 1, decimals: 0, unit: '%' })}
+              </div>`
+            : ''
+        }
         <div class="ctrl-row">
           <div class="ctrl-label"><span>CELL BACKDROP</span></div>
           <div class="seg-row cols-4">
@@ -1539,6 +1604,11 @@ export class TesselatorStudio {
         this.renderCellInspector();
         this.scheduleRender();
       });
+      this.cellBodyEl.querySelector('#btn-titalic')?.addEventListener('click', () => {
+        c.italic = !c.italic;
+        this.renderCellInspector();
+        this.scheduleRender();
+      });
       this.cellBodyEl.querySelector('#btn-toutline')?.addEventListener('click', () => {
         c.outlineOnly = !c.outlineOnly;
         this.renderCellInspector();
@@ -1612,6 +1682,14 @@ export class TesselatorStudio {
       this.cellBodyEl
         .querySelector('#btn-plate-upload')
         ?.addEventListener('click', () => this.fileImgInputEl.click());
+      this.cellBodyEl.querySelector('#btn-plate-clear')?.addEventListener('click', () => {
+        c.src = '';
+        c.panX = 0;
+        c.panY = 0;
+        c.zoom = 1;
+        this.renderCellInspector();
+        this.scheduleRender(false, 'immediate');
+      });
       this.cellBodyEl.querySelectorAll<HTMLElement>('[data-tray-plate]').forEach((row) => {
         row.addEventListener('click', () => {
           const asset = this.benchPlates[Number(row.dataset.trayPlate)];
@@ -1644,6 +1722,14 @@ export class TesselatorStudio {
       });
       bindNumSlider(this.cellBodyEl, { id: 'pzoom', min: 0.4, max: 2.6, hardMin: 0.1, hardMax: 8.0, step: 0.01, decimals: 2 }, (v) => {
         c.zoom = v;
+        this.scheduleRender();
+      });
+      bindNumSlider(this.cellBodyEl, { id: 'ppanx', min: -60, max: 60, hardMin: -150, hardMax: 150, step: 1, decimals: 0 }, (v) => {
+        c.panX = v / 100;
+        this.scheduleRender();
+      });
+      bindNumSlider(this.cellBodyEl, { id: 'ppany', min: -60, max: 60, hardMin: -150, hardMax: 150, step: 1, decimals: 0 }, (v) => {
+        c.panY = v / 100;
         this.scheduleRender();
       });
       this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-pback]').forEach((btn) => {
@@ -1718,6 +1804,25 @@ export class TesselatorStudio {
         this.selectedCellId = cell.id;
         this.renderCellInspector();
         this.renderInteractiveOverlay();
+      });
+      div.addEventListener('dblclick', (ev) => {
+        ev.stopPropagation();
+        this.selectedCellId = cell.id;
+        if (!this.openSections.cell) {
+          this.openSections.cell = true;
+          this.root.querySelector('[data-sec="cell"]')?.classList.remove('collapsed');
+        }
+        this.renderCellInspector();
+        this.renderInteractiveOverlay();
+        if (cell.content.kind === 'type') {
+          const ta = this.cellBodyEl.querySelector<HTMLTextAreaElement>('#txt-val');
+          if (ta) {
+            ta.focus();
+            ta.select();
+          }
+        } else if (cell.content.kind === 'plate' && !cell.content.src) {
+          this.fileImgInputEl.click();
+        }
       });
       this.artboardOverlayEl.appendChild(div);
     }
