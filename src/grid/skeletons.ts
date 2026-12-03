@@ -1,6 +1,6 @@
 import bookDragonUrl from '../assets/book-dragon.png';
 import gigFieldUrl from '../assets/gig-field.png';
-import sleeveSpectrumUrl from '../assets/sleeve-spectrum.png';
+import sleeveWaveformUrl from '../assets/sleeve-waveform.png';
 import zineEclipseUrl from '../assets/zine-eclipse.jpg';
 import type {
   PlateContent,
@@ -392,13 +392,13 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
 
     const sleevePlate = createLeafCell({
       id: 'sl-hero-plate',
-      pad: 14,
+      pad: 26,
       content: defaultPlate({
-        label: 'CRT SPECTRUM TRACE',
-        src: sleeveSpectrumUrl,
-        fit: 'cover',
+        label: 'DAMPED SINE WAVEFORM',
+        src: sleeveWaveformUrl,
+        fit: 'contain',
         multiplyKnockout: false,
-        backdrop: 'none',
+        backdrop: 'square-grid',
       }),
     });
 
