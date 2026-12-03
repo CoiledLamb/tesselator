@@ -1,4 +1,5 @@
 import bookDragonUrl from '../assets/book-dragon.png';
+import gigFieldUrl from '../assets/gig-field.png';
 import sleeveSpectrumUrl from '../assets/sleeve-spectrum.png';
 import zineEclipseUrl from '../assets/zine-eclipse.jpg';
 import type {
@@ -159,10 +160,13 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
 
     const heroPlate = createLeafCell({
       id: 'gig-hero-plate',
-      pad: 20,
+      pad: 14,
       content: defaultPlate({
-        label: 'POSTER PLATE · DROP ARTWORK',
-        backdrop: 'square-grid',
+        label: 'DIPOLE STATIC FIELD',
+        src: gigFieldUrl,
+        fit: 'cover',
+        multiplyKnockout: false,
+        backdrop: 'none',
       }),
     });
 
