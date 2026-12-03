@@ -58,6 +58,121 @@ import { TESSELATOR_MARK_SVG, TESSELATOR_WORDMARK_SVG } from './wordmark';
 
 type SectionId = 'format' | 'cell';
 
+interface NumSliderConfig {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  /** Optional wider bounds allowed when typing directly */
+  hardMin?: number;
+  hardMax?: number;
+  decimals?: number;
+  unit?: string;
+}
+
+function formatNum(v: number, decimals: number): string {
+  return decimals > 0 ? v.toFixed(decimals) : String(Math.round(v));
+}
+
+function renderNumSlider(cfg: NumSliderConfig): string {
+  const dec = cfg.decimals ?? 0;
+  const clampedRange = Math.max(cfg.min, Math.min(cfg.max, cfg.value));
+  const unitHtml = cfg.unit ? `<span class="ctrl-unit">${escapeHtml(cfg.unit)}</span>` : '';
+  return `
+    <div class="ctrl-row">
+      <div class="ctrl-label">
+        <span>${escapeHtml(cfg.label)}</span>
+        <label class="ctrl-num-wrap" title="Click to type an exact value">
+          <input
+            type="number"
+            class="ctrl-num"
+            id="num-${cfg.id}"
+            min="${cfg.hardMin ?? cfg.min}"
+            max="${cfg.hardMax ?? cfg.max}"
+            step="${cfg.step}"
+            value="${formatNum(cfg.value, dec)}"
+          />${unitHtml}
+        </label>
+      </div>
+      <input
+        type="range"
+        id="rng-${cfg.id}"
+        min="${cfg.min}"
+        max="${cfg.max}"
+        step="${cfg.step}"
+        value="${clampedRange}"
+      />
+    </div>`;
+}
+
+function bindNumSlider(
+  container: HTMLElement,
+  cfg: Omit<NumSliderConfig, 'label' | 'value'>,
+  onChange: (next: number) => void
+): void {
+  const rng = container.querySelector<HTMLInputElement>(`#rng-${cfg.id}`);
+  const num = container.querySelector<HTMLInputElement>(`#num-${cfg.id}`);
+  if (!rng || !num) return;
+
+  const dec = cfg.decimals ?? 0;
+  const hardMin = cfg.hardMin ?? cfg.min;
+  const hardMax = cfg.hardMax ?? cfg.max;
+  let lastValid = Number(num.value);
+
+  const clampHard = (v: number) => Math.max(hardMin, Math.min(hardMax, v));
+  const clampRange = (v: number) => Math.max(cfg.min, Math.min(cfg.max, v));
+
+  rng.addEventListener('input', () => {
+    const v = Number(rng.value);
+    if (!Number.isFinite(v)) return;
+    lastValid = v;
+    num.value = formatNum(v, dec);
+    onChange(v);
+  });
+
+  num.addEventListener('focus', () => {
+    lastValid = Number(num.value);
+    num.select();
+  });
+
+  num.addEventListener('input', () => {
+    const raw = num.value.trim();
+    if (raw === '' || raw === '-' || raw === '.' || raw === '-.') return;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    const clamped = clampHard(parsed);
+    lastValid = clamped;
+    rng.value = String(clampRange(clamped));
+    onChange(clamped);
+  });
+
+  const commit = () => {
+    const parsed = Number(num.value);
+    const finalVal = Number.isFinite(parsed) ? clampHard(parsed) : lastValid;
+    lastValid = finalVal;
+    num.value = formatNum(finalVal, dec);
+    rng.value = String(clampRange(finalVal));
+    onChange(finalVal);
+  };
+
+  num.addEventListener('blur', commit);
+  num.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      commit();
+      num.blur();
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      num.value = formatNum(lastValid, dec);
+      rng.value = String(clampRange(lastValid));
+      onChange(lastValid);
+      num.blur();
+    }
+  });
+}
+
 export class TesselatorStudio {
   private root: HTMLElement;
   private doc: TesselDocument;
@@ -567,21 +682,12 @@ export class TesselatorStudio {
       </div>
 
       <div class="inline-pair">
-        <div class="ctrl-row">
-          <div class="ctrl-label"><span>MARGIN</span><strong>${this.doc.outerMargin}px</strong></div>
-          <input type="range" id="rng-margin" min="0" max="64" step="2" value="${this.doc.outerMargin}" />
-        </div>
-        <div class="ctrl-row">
-          <div class="ctrl-label"><span>GUTTER</span><strong>${this.doc.gutter}px</strong></div>
-          <input type="range" id="rng-gutter" min="0" max="32" step="2" value="${this.doc.gutter}" />
-        </div>
+        ${renderNumSlider({ id: 'margin', label: 'MARGIN', value: this.doc.outerMargin, min: 0, max: 64, hardMin: 0, hardMax: 160, step: 1, unit: 'px' })}
+        ${renderNumSlider({ id: 'gutter', label: 'GUTTER', value: this.doc.gutter, min: 0, max: 32, hardMin: 0, hardMax: 96, step: 1, unit: 'px' })}
       </div>
 
       <div class="inline-pair">
-        <div class="ctrl-row">
-          <div class="ctrl-label"><span>RULE WIDTH</span><strong>${this.doc.ruleWidth.toFixed(1)}px</strong></div>
-          <input type="range" id="rng-rule" min="0" max="4" step="0.5" value="${this.doc.ruleWidth}" />
-        </div>
+        ${renderNumSlider({ id: 'rule', label: 'RULE WIDTH', value: this.doc.ruleWidth, min: 0, max: 4, hardMin: 0, hardMax: 16, step: 0.5, decimals: 1, unit: 'px' })}
         <div class="seg-row cols-2" style="align-self:end">
           <button type="button" class="seg-btn${this.doc.outerFrame ? ' active' : ''}" id="btn-outer-frame">OUTER BOX</button>
           <button type="button" class="seg-btn${this.embedFontsInSvg ? ' active' : ''}" id="btn-embed-f">EMBED TTF</button>
@@ -618,19 +724,16 @@ export class TesselatorStudio {
     bindColor('#clr-ink', 'ink');
     bindColor('#clr-spot', 'spot');
 
-    this.formatBodyEl.querySelector('#rng-margin')?.addEventListener('input', (ev) => {
-      this.doc.outerMargin = Number((ev.target as HTMLInputElement).value);
-      this.renderFormatInspector();
+    bindNumSlider(this.formatBodyEl, { id: 'margin', min: 0, max: 64, hardMin: 0, hardMax: 160, step: 1 }, (v) => {
+      this.doc.outerMargin = v;
       this.scheduleRender();
     });
-    this.formatBodyEl.querySelector('#rng-gutter')?.addEventListener('input', (ev) => {
-      this.doc.gutter = Number((ev.target as HTMLInputElement).value);
-      this.renderFormatInspector();
+    bindNumSlider(this.formatBodyEl, { id: 'gutter', min: 0, max: 32, hardMin: 0, hardMax: 96, step: 1 }, (v) => {
+      this.doc.gutter = v;
       this.scheduleRender();
     });
-    this.formatBodyEl.querySelector('#rng-rule')?.addEventListener('input', (ev) => {
-      this.doc.ruleWidth = Number((ev.target as HTMLInputElement).value);
-      this.renderFormatInspector();
+    bindNumSlider(this.formatBodyEl, { id: 'rule', min: 0, max: 4, hardMin: 0, hardMax: 16, step: 0.5, decimals: 1 }, (v) => {
+      this.doc.ruleWidth = v;
       this.scheduleRender();
     });
     this.formatBodyEl.querySelector('#btn-outer-frame')?.addEventListener('click', () => {
@@ -694,24 +797,12 @@ export class TesselatorStudio {
           </select>
         </div>
         <div class="inline-pair">
-          <div class="ctrl-row">
-            <div class="ctrl-label"><span>SIZE</span><strong>${c.sizePct.toFixed(1)}%</strong></div>
-            <input type="range" id="rng-tsize" min="1.2" max="16" step="0.2" value="${c.sizePct}" />
-          </div>
-          <div class="ctrl-row">
-            <div class="ctrl-label"><span>TRACKING</span><strong>${c.trackingEm.toFixed(2)}em</strong></div>
-            <input type="range" id="rng-ttrack" min="-0.08" max="0.24" step="0.01" value="${c.trackingEm}" />
-          </div>
+          ${renderNumSlider({ id: 'tsize', label: 'SIZE', value: c.sizePct, min: 1.2, max: 16, hardMin: 0.5, hardMax: 40, step: 0.2, decimals: 1, unit: '%' })}
+          ${renderNumSlider({ id: 'ttrack', label: 'TRACKING', value: c.trackingEm, min: -0.08, max: 0.24, hardMin: -0.25, hardMax: 1.0, step: 0.01, decimals: 2, unit: 'em' })}
         </div>
         <div class="inline-pair">
-          <div class="ctrl-row">
-            <div class="ctrl-label"><span>LEADING</span><strong>${c.lineHeight.toFixed(2)}</strong></div>
-            <input type="range" id="rng-tlead" min="0.82" max="1.8" step="0.04" value="${c.lineHeight}" />
-          </div>
-          <div class="ctrl-row">
-            <div class="ctrl-label"><span>ECHO STACK</span><strong>${c.echoCount}×</strong></div>
-            <input type="range" id="rng-techo" min="1" max="4" step="1" value="${c.echoCount}" />
-          </div>
+          ${renderNumSlider({ id: 'tlead', label: 'LEADING', value: c.lineHeight, min: 0.82, max: 1.8, hardMin: 0.5, hardMax: 3.0, step: 0.04, decimals: 2 })}
+          ${renderNumSlider({ id: 'techo', label: 'ECHO STACK', value: c.echoCount, min: 1, max: 4, hardMin: 1, hardMax: 8, step: 1, unit: '×' })}
         </div>
         <div class="inline-pair">
           <div class="seg-row">
@@ -793,14 +884,8 @@ export class TesselatorStudio {
           </div>
         </div>
         <div class="inline-pair">
-          <div class="ctrl-row">
-            <div class="ctrl-label"><span>COUNT</span><strong>${c.count}</strong></div>
-            <input type="range" id="rng-pcount" min="2" max="28" step="1" value="${c.count}" />
-          </div>
-          <div class="ctrl-row">
-            <div class="ctrl-label"><span>STROKE</span><strong>${c.strokeWidth.toFixed(1)}px</strong></div>
-            <input type="range" id="rng-psw" min="0.8" max="10" step="0.4" value="${c.strokeWidth}" />
-          </div>
+          ${renderNumSlider({ id: 'pcount', label: 'COUNT', value: c.count, min: 2, max: 28, hardMin: 1, hardMax: 80, step: 1 })}
+          ${renderNumSlider({ id: 'psw', label: 'STROKE', value: c.strokeWidth, min: 0.8, max: 10, hardMin: 0.2, hardMax: 32, step: 0.4, decimals: 1, unit: 'px' })}
         </div>
         <div class="ctrl-row">
           <div class="ctrl-label"><span>PRIMITIVE INK</span></div>
@@ -855,10 +940,7 @@ export class TesselatorStudio {
             <button type="button" class="seg-btn${c.flipX ? ' active' : ''}" id="btn-pflip">FLIP</button>
           </div>
         </div>
-        <div class="ctrl-row">
-          <div class="ctrl-label"><span>ZOOM</span><strong>${c.zoom.toFixed(2)}×</strong></div>
-          <input type="range" id="rng-pzoom" min="0.4" max="2.6" step="0.05" value="${c.zoom}" />
-        </div>
+        ${renderNumSlider({ id: 'pzoom', label: 'ZOOM', value: c.zoom, min: 0.4, max: 2.6, hardMin: 0.1, hardMax: 8.0, step: 0.05, decimals: 2, unit: '×' })}
         <div class="ctrl-row">
           <div class="ctrl-label"><span>CELL BACKDROP</span></div>
           <div class="seg-row cols-4">
@@ -916,10 +998,7 @@ export class TesselatorStudio {
               .join('')}
           </div>
         </div>
-        <div class="ctrl-row">
-          <div class="ctrl-label"><span>PADDING</span><strong>${cell.pad}px</strong></div>
-          <input type="range" id="rng-cpad" min="0" max="48" step="2" value="${cell.pad}" />
-        </div>
+        ${renderNumSlider({ id: 'cpad', label: 'PADDING', value: cell.pad, min: 0, max: 48, hardMin: 0, hardMax: 140, step: 1, unit: 'px' })}
       </div>
 
       <div class="ctrl-row">
@@ -959,8 +1038,8 @@ export class TesselatorStudio {
       });
     });
 
-    this.cellBodyEl.querySelector('#rng-cpad')?.addEventListener('input', (ev) => {
-      cell.pad = Number((ev.target as HTMLInputElement).value);
+    bindNumSlider(this.cellBodyEl, { id: 'cpad', min: 0, max: 48, hardMin: 0, hardMax: 140, step: 1 }, (v) => {
+      cell.pad = v;
       this.scheduleRender();
     });
 
@@ -989,20 +1068,20 @@ export class TesselatorStudio {
         c.fontFamily = (ev.target as HTMLSelectElement).value;
         this.scheduleRender();
       });
-      this.cellBodyEl.querySelector('#rng-tsize')?.addEventListener('input', (ev) => {
-        c.sizePct = Number((ev.target as HTMLInputElement).value);
+      bindNumSlider(this.cellBodyEl, { id: 'tsize', min: 1.2, max: 16, hardMin: 0.5, hardMax: 40, step: 0.2, decimals: 1 }, (v) => {
+        c.sizePct = v;
         this.scheduleRender();
       });
-      this.cellBodyEl.querySelector('#rng-ttrack')?.addEventListener('input', (ev) => {
-        c.trackingEm = Number((ev.target as HTMLInputElement).value);
+      bindNumSlider(this.cellBodyEl, { id: 'ttrack', min: -0.08, max: 0.24, hardMin: -0.25, hardMax: 1.0, step: 0.01, decimals: 2 }, (v) => {
+        c.trackingEm = v;
         this.scheduleRender();
       });
-      this.cellBodyEl.querySelector('#rng-tlead')?.addEventListener('input', (ev) => {
-        c.lineHeight = Number((ev.target as HTMLInputElement).value);
+      bindNumSlider(this.cellBodyEl, { id: 'tlead', min: 0.82, max: 1.8, hardMin: 0.5, hardMax: 3.0, step: 0.04, decimals: 2 }, (v) => {
+        c.lineHeight = v;
         this.scheduleRender();
       });
-      this.cellBodyEl.querySelector('#rng-techo')?.addEventListener('input', (ev) => {
-        c.echoCount = Number((ev.target as HTMLInputElement).value);
+      bindNumSlider(this.cellBodyEl, { id: 'techo', min: 1, max: 4, hardMin: 1, hardMax: 8, step: 1 }, (v) => {
+        c.echoCount = Math.round(v);
         this.scheduleRender();
       });
       this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-talign]').forEach((btn) => {
@@ -1072,12 +1151,12 @@ export class TesselatorStudio {
         this.renderCellInspector();
         this.scheduleRender();
       });
-      this.cellBodyEl.querySelector('#rng-pcount')?.addEventListener('input', (ev) => {
-        c.count = Number((ev.target as HTMLInputElement).value);
+      bindNumSlider(this.cellBodyEl, { id: 'pcount', min: 2, max: 28, hardMin: 1, hardMax: 80, step: 1 }, (v) => {
+        c.count = Math.round(v);
         this.scheduleRender();
       });
-      this.cellBodyEl.querySelector('#rng-psw')?.addEventListener('input', (ev) => {
-        c.strokeWidth = Number((ev.target as HTMLInputElement).value);
+      bindNumSlider(this.cellBodyEl, { id: 'psw', min: 0.8, max: 10, hardMin: 0.2, hardMax: 32, step: 0.4, decimals: 1 }, (v) => {
+        c.strokeWidth = v;
         this.scheduleRender();
       });
       this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-pink]').forEach((btn) => {
@@ -1125,8 +1204,8 @@ export class TesselatorStudio {
         this.renderCellInspector();
         this.scheduleRender();
       });
-      this.cellBodyEl.querySelector('#rng-pzoom')?.addEventListener('input', (ev) => {
-        c.zoom = Number((ev.target as HTMLInputElement).value);
+      bindNumSlider(this.cellBodyEl, { id: 'pzoom', min: 0.4, max: 2.6, hardMin: 0.1, hardMax: 8.0, step: 0.05, decimals: 2 }, (v) => {
+        c.zoom = v;
         this.scheduleRender();
       });
       this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-pback]').forEach((btn) => {

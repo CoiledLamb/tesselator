@@ -601,7 +601,9 @@
 
 .ctrl-label {
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 6px;
   font-size: 9px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -611,6 +613,55 @@
 .ctrl-label strong {
   color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
+}
+
+.ctrl-num-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border: 1px solid var(--border-hard);
+  background: var(--bg-app);
+  cursor: text;
+  transition: border-color 0.08s ease;
+}
+
+.ctrl-num-wrap:hover {
+  border-color: var(--border-bright);
+}
+
+.ctrl-num-wrap:focus-within {
+  border-color: var(--accent-signal);
+}
+
+.ctrl-num {
+  width: 38px;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  padding: 0;
+  outline: none;
+  -moz-appearance: textfield;
+}
+
+.ctrl-num::-webkit-outer-spin-button,
+.ctrl-num::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.ctrl-unit {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ink-muted);
+  text-transform: none;
+  letter-spacing: 0;
+  user-select: none;
 }
 
 .field-input,
