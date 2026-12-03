@@ -114,7 +114,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'gig-meta-l',
       pad: 14,
       content: defaultType({
-        text: 'LIVE IN CONCERT // SHOW NO. 01',
+        text: 'COILED LAMB PRESENTS // SHOW NO. 04',
         mode: 'standard',
         fontFamily: MONO,
         sizePct: 2.0,
@@ -128,7 +128,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'gig-meta-r',
       pad: 14,
       content: defaultType({
-        text: 'FRI · OCT 24 · DOORS 8PM',
+        text: 'FRI · OCT 24 · DOORS 20:00',
         mode: 'standard',
         fontFamily: MONO,
         sizePct: 2.0,
@@ -138,13 +138,13 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
         valign: 'middle',
       }),
     });
-    const topBar = createSplitNode('v', 0.56, topMetaL, topMetaR, true, 'sp-gig-top');
+    const topBar = createSplitNode('v', 0.58, topMetaL, topMetaR, true, 'sp-gig-top');
 
     const titleBand = createLeafCell({
       id: 'gig-title',
       pad: 16,
       content: defaultType({
-        text: 'HEADLINER',
+        text: 'STATIC FIELD',
         mode: 'fit-display',
         fontFamily: SPACE,
         weight: 800,
@@ -158,7 +158,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'gig-hero-plate',
       pad: 20,
       content: defaultPlate({
-        label: 'POSTER ART / PLATE SLOT',
+        label: 'POSTER PLATE · DROP ARTWORK',
         backdrop: 'square-grid',
       }),
     });
@@ -167,12 +167,12 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'gig-lineup',
       pad: 16,
       content: defaultType({
-        text: 'WITH SPECIAL GUESTS\n\nSUPPORT ACT 01\nSUPPORT ACT 02\nLOCAL OPENER',
+        text: 'WITH SPECIAL GUESTS\n\nGLASS HARBOR\nWIRE CHOIR\nTAPE DECAY',
         mode: 'standard',
         fontFamily: MONO,
         sizePct: 2.35,
         weight: 600,
-        lineHeight: 1.45,
+        lineHeight: 1.48,
         align: 'left',
         valign: 'top',
       }),
@@ -196,12 +196,12 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'gig-venue',
       pad: 16,
       content: defaultType({
-        text: 'VENUE NAME — 124 MAIN ST.\nALL AGES · $15 ADV / $20 DOOR',
+        text: 'THE BOILER ROOM — 412 CANAL ST.\nALL AGES · $12 ADV / $15 DOOR',
         mode: 'standard',
         fontFamily: MONO,
-        sizePct: 2.25,
+        sizePct: 2.2,
         weight: 600,
-        lineHeight: 1.4,
+        lineHeight: 1.42,
         align: 'left',
         valign: 'middle',
       }),
@@ -247,7 +247,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'z-issue-l',
       pad: 12,
       content: defaultType({
-        text: 'ISSUE NO. 01',
+        text: 'ISSUE NO. 04',
         mode: 'standard',
         fontFamily: MONO,
         sizePct: 2.1,
@@ -260,7 +260,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'z-issue-r',
       pad: 12,
       content: defaultType({
-        text: 'AUTUMN EDITION · 32 PP',
+        text: 'AUTUMN · 32 PP · RISOGRAPH',
         mode: 'standard',
         fontFamily: MONO,
         sizePct: 1.9,
@@ -270,13 +270,13 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
         valign: 'middle',
       }),
     });
-    const issueBar = createSplitNode('v', 0.45, issueL, issueR, true, 'sp-z-top');
+    const issueBar = createSplitNode('v', 0.42, issueL, issueR, true, 'sp-z-top');
 
     const zineTitle = createLeafCell({
       id: 'z-title',
       pad: 16,
       content: defaultType({
-        text: 'ZINE TITLE',
+        text: 'COLD TYPE',
         mode: 'fit-display',
         fontFamily: SANS,
         weight: 900,
@@ -290,7 +290,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'z-rail',
       pad: 8,
       content: defaultType({
-        text: 'INDEPENDENT PRINT EDITION',
+        text: 'SMALL-RUN PRINTED MATTER',
         mode: 'rotated-90',
         fontFamily: MONO,
         sizePct: 2.3,
@@ -304,8 +304,8 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'z-hero-plate',
       pad: 22,
       content: defaultPlate({
-        label: 'COVER ILLUSTRATION / PLATE',
-        cornerBadge: '01',
+        label: 'ZINE COVER PLATE',
+        cornerBadge: '04',
       }),
     });
 
@@ -315,7 +315,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'z-blurb',
       pad: 14,
       content: defaultType({
-        text: 'ESSAYS, PHOTOGRAPHY, NOTES AND PRINTED MATTER. EDITED AND ASSEMBLED FOR SMALL-RUN RISOGRAPH DISTRIBUTION.',
+        text: 'FIELD NOTES ON MECHANICAL REPRODUCTION, PAPER GRAIN, MODULAR PROPORTION AND FOUND EPHEMERA.',
         mode: 'justified',
         fontFamily: MONO,
         sizePct: 1.95,
@@ -329,10 +329,10 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'z-colophon',
       pad: 14,
       content: defaultType({
-        text: 'IMPRINT PRESS\nCITY, YEAR\nEDITION OF 100',
+        text: 'COILED LAMB PRESS\nEDITION OF 100\nPRINTED BY HAND',
         mode: 'colophon',
         fontFamily: MONO,
-        sizePct: 1.85,
+        sizePct: 1.8,
         weight: 600,
         lineHeight: 1.45,
         align: 'right',
@@ -370,7 +370,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'sl-spine',
       pad: 10,
       content: defaultType({
-        text: 'ARTIST NAME — LP 001',
+        text: 'SIGNAL DECAY — LP 004',
         mode: 'rotated-90',
         fontFamily: SPACE,
         sizePct: 3.4,
@@ -384,7 +384,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'sl-hero-plate',
       pad: 26,
       content: defaultPlate({
-        label: 'ALBUM ARTWORK / PLATE SLOT',
+        label: 'SLEEVE PLATE · DROP ARTWORK',
         backdrop: 'concentric-rings',
       }),
     });
@@ -393,7 +393,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'sl-title',
       pad: 14,
       content: defaultType({
-        text: 'ALBUM TITLE',
+        text: 'TEST TONE',
         mode: 'fit-display',
         fontFamily: SANS,
         weight: 900,
@@ -406,10 +406,10 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'sl-tracks',
       pad: 14,
       content: defaultType({
-        text: 'A1 TRACK ONE    B1 TRACK FOUR\nA2 TRACK TWO    B2 TRACK FIVE\nA3 TRACK THREE  B3 TRACK SIX',
+        text: 'A1 CARRIER     B1 STATIC\nA2 DRIFT       B2 LOW PASS\nA3 IRON OXIDE  B3 LOCKED GROOVE',
         mode: 'standard',
         fontFamily: MONO,
-        sizePct: 1.8,
+        sizePct: 1.75,
         weight: 500,
         lineHeight: 1.48,
         valign: 'middle',
@@ -434,7 +434,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'sl-catalog',
       pad: 14,
       content: defaultType({
-        text: '33⅓ RPM · STEREO\nCATALOG NO. 001',
+        text: '33⅓ RPM · MONO\nCAT. NO. CL-004',
         mode: 'colophon',
         fontFamily: MONO,
         sizePct: 1.75,
@@ -456,9 +456,9 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       formatId: '1:1',
       customWidth: 1000,
       customHeight: 1000,
-      paletteId: 'stark-bw',
+      paletteId: 'federal-blue',
       invertPalette: false,
-      customColors: { enabled: false, paper: '#F5F5F3', ink: '#0A0A0A', spot: '#1A47D6' },
+      customColors: { enabled: false, paper: '#EFEBE1', ink: '#15429A', spot: '#E02A3B' },
       outerMargin: 28,
       gutter: 0,
       ruleWidth: 1.5,
@@ -474,7 +474,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'bk-author',
       pad: 8,
       content: defaultType({
-        text: 'AUTHOR NAME',
+        text: 'M. VERMEER',
         mode: 'standard',
         fontFamily: SPACE,
         sizePct: 2.8,
@@ -488,27 +488,27 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'bk-series',
       pad: 8,
       content: defaultType({
-        text: 'SERIES NO. 01',
+        text: 'MONOGRAPH NO. 07',
         mode: 'standard',
         fontFamily: MONO,
-        sizePct: 2.2,
+        sizePct: 2.1,
         weight: 600,
         trackingEm: 0.08,
         align: 'right',
         valign: 'middle',
       }),
     });
-    const topMeta = createSplitNode('v', 0.62, author, seriesNo, false, 'sp-bk-top');
+    const topMeta = createSplitNode('v', 0.55, author, seriesNo, false, 'sp-bk-top');
 
     const title = createLeafCell({
       id: 'bk-title',
       pad: 6,
       content: defaultType({
-        text: 'BOOK TITLE\nSUBTITLE LINE',
+        text: 'MODULAR\nFORMS',
         mode: 'fit-display',
         fontFamily: SANS,
         weight: 900,
-        lineHeight: 0.96,
+        lineHeight: 0.94,
         align: 'left',
         valign: 'middle',
       }),
@@ -519,7 +519,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       bg: 'spot',
       pad: 24,
       content: defaultPlate({
-        label: 'COVER PLATE / ILLUSTRATION',
+        label: 'BOOK COVER PLATE',
       }),
     });
 
@@ -527,7 +527,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       id: 'bk-note',
       pad: 8,
       content: defaultType({
-        text: 'A SHORT EDITION NOTE OR SUBTITLE SUMMARY SET IN CLEAN MONOSPACE.',
+        text: 'AN INDEX OF CELLULAR PROPORTION, PAPER ARCHITECTURE AND PRINTED MATTER.',
         mode: 'standard',
         fontFamily: MONO,
         sizePct: 2.0,
