@@ -1,3 +1,4 @@
+import zineEclipseUrl from '../assets/zine-eclipse.jpg';
 import type {
   PlateContent,
   PrimitiveContent,
@@ -302,9 +303,12 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
 
     const coverPlate = createLeafCell({
       id: 'z-hero-plate',
-      pad: 22,
+      pad: 14,
       content: defaultPlate({
-        label: 'ZINE COVER PLATE',
+        label: 'SOLAR ECLIPSE ENGRAVING',
+        src: zineEclipseUrl,
+        fit: 'cover',
+        multiplyKnockout: true,
         cornerBadge: '04',
       }),
     });
