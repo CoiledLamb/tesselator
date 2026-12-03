@@ -424,6 +424,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
       content: defaultPrimitive({
         primitiveId: 'meter',
         count: 6,
+        strokeWidth: 6.5,
         variant: 0,
         direction: 'h',
       }),

@@ -885,7 +885,22 @@ export class TesselatorStudio {
         </div>
         <div class="inline-pair">
           ${renderNumSlider({ id: 'pcount', label: 'COUNT', value: c.count, min: 2, max: 28, hardMin: 1, hardMax: 80, step: 1 })}
-          ${renderNumSlider({ id: 'psw', label: 'STROKE', value: c.strokeWidth, min: 0.5, max: 10, hardMin: 0.2, hardMax: 32, step: 0.1, decimals: 1, unit: 'px' })}
+          ${
+            c.primitiveId === 'meter'
+              ? renderNumSlider({
+                  id: 'psw',
+                  label: 'FILL',
+                  value: Math.round(Math.max(0, Math.min(100, c.strokeWidth * 10))),
+                  min: 0,
+                  max: 100,
+                  hardMin: 0,
+                  hardMax: 100,
+                  step: 1,
+                  decimals: 0,
+                  unit: '%',
+                })
+              : renderNumSlider({ id: 'psw', label: 'STROKE', value: c.strokeWidth, min: 0.5, max: 10, hardMin: 0.2, hardMax: 32, step: 0.1, decimals: 1, unit: 'px' })
+          }
         </div>
         <div class="ctrl-row">
           <div class="ctrl-label"><span>PRIMITIVE INK</span></div>
@@ -1155,10 +1170,17 @@ export class TesselatorStudio {
         c.count = Math.round(v);
         this.scheduleRender();
       });
-      bindNumSlider(this.cellBodyEl, { id: 'psw', min: 0.5, max: 10, hardMin: 0.2, hardMax: 32, step: 0.1, decimals: 1 }, (v) => {
-        c.strokeWidth = v;
-        this.scheduleRender();
-      });
+      if (c.primitiveId === 'meter') {
+        bindNumSlider(this.cellBodyEl, { id: 'psw', min: 0, max: 100, hardMin: 0, hardMax: 100, step: 1, decimals: 0 }, (v) => {
+          c.strokeWidth = v / 10;
+          this.scheduleRender();
+        });
+      } else {
+        bindNumSlider(this.cellBodyEl, { id: 'psw', min: 0.5, max: 10, hardMin: 0.2, hardMax: 32, step: 0.1, decimals: 1 }, (v) => {
+          c.strokeWidth = v;
+          this.scheduleRender();
+        });
+      }
       this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-pink]').forEach((btn) => {
         btn.addEventListener('click', () => {
           c.ink = btn.dataset.pink as ColorRole;

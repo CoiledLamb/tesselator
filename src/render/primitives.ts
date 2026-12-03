@@ -64,9 +64,10 @@ export function renderStructuralPrimitive(
         }
       }
     } else {
-      // Variant 0 (default): Progressive hairline-to-heavy-bar ramp (Acid Lime poster!)
+      // Variant 0: Progressive hairline-to-heavy ramp; Variant 2: Reverse (heavy-to-hairline)
+      const reverse = prim.variant === 2;
       for (let i = 0; i < count; i++) {
-        const t = (i + 0.5) / count;
+        const t = reverse ? (count - 0.5 - i) / count : (i + 0.5) / count;
         const duty = Math.max(0.08, Math.min(0.88, Math.pow(t, 1.35) * 0.84 + 0.06));
         if (prim.direction === 'h') {
           const step = h / count;
@@ -215,6 +216,10 @@ export function renderStructuralPrimitive(
       if (prim.variant === 1) {
         // Bold //// hazard slashes
         lines.push(`M${f(x + d)} ${f(y)}L${f(x + d - h)} ${f(y + h)}`);
+      } else if (prim.variant === 2) {
+        // Cross-hatch: intersecting \\\\ and //// crosses
+        lines.push(`M${f(x + d)} ${f(y)}L${f(x + d + h)} ${f(y + h)}`);
+        lines.push(`M${f(x + d)} ${f(y)}L${f(x + d - h)} ${f(y + h)}`);
       } else {
         lines.push(`M${f(x + d)} ${f(y)}L${f(x + d + h)} ${f(y + h)}`);
       }
@@ -223,19 +228,45 @@ export function renderStructuralPrimitive(
       <path d="${lines.join(' ')}" clip-path="url(#${clipId})" stroke="${ink}" stroke-width="${f(sw)}"/>`;
   }
 
-  // meter — Variant 0: Segmented progress/index bar; Variant 1: Smooth 2-tone gradient bar
+  // meter — strokeWidth (0..10) controls bar fill level (0%..100%)
+  const fillRatio = Math.max(0, Math.min(1, prim.strokeWidth / 10));
   if (prim.variant === 1) {
+    // V2: Smooth 2-tone gradient bar filled to fillRatio
     const gradId = `meter-grad-${uid}`;
     const dirAttrs =
       prim.direction === 'v' ? 'x1="0" y1="0" x2="0" y2="1"' : 'x1="0" y1="0" x2="1" y2="0"';
+    const fw = prim.direction === 'v' ? w : w * fillRatio;
+    const fh = prim.direction === 'v' ? h * fillRatio : h;
     return `<defs><linearGradient id="${gradId}" ${dirAttrs}>
         <stop offset="0%" stop-color="${accent}"/>
         <stop offset="100%" stop-color="${ink}"/>
       </linearGradient></defs>
-      <rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" fill="url(#${gradId})"/>`;
+      <rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" fill="none" stroke="${accent}" stroke-width="1"/>
+      <rect x="${f(x)}" y="${f(y)}" width="${f(fw)}" height="${f(fh)}" fill="url(#${gradId})"/>`;
   }
-  const segs = Math.max(3, Math.min(20, count));
-  const activeCount = Math.max(1, Math.round(segs * 0.65));
+  if (prim.variant === 2) {
+    // V3: Continuous bar filled to exact fillRatio with calibrated tick dividers
+    const segs = Math.max(2, Math.min(24, count));
+    const fw = prim.direction === 'v' ? w : w * fillRatio;
+    const fh = prim.direction === 'v' ? h * fillRatio : h;
+    const ticks: string[] = [];
+    for (let i = 1; i < segs; i++) {
+      if (prim.direction === 'v') {
+        const ty = y + (h * i) / segs;
+        ticks.push(`<line x1="${f(x)}" y1="${f(ty)}" x2="${f(x + w)}" y2="${f(ty)}" stroke="${accent}" stroke-width="1"/>`);
+      } else {
+        const tx = x + (w * i) / segs;
+        ticks.push(`<line x1="${f(tx)}" y1="${f(y)}" x2="${f(tx)}" y2="${f(y + h)}" stroke="${accent}" stroke-width="1"/>`);
+      }
+    }
+    return `
+      <rect x="${f(x)}" y="${f(y)}" width="${f(fw)}" height="${f(fh)}" fill="${ink}"/>
+      ${ticks.join('')}
+      <rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" fill="none" stroke="${accent}" stroke-width="1.2"/>`;
+  }
+  // V1: Segmented progress/index bar filled proportionally to fillRatio
+  const segs = Math.max(2, Math.min(24, count));
+  const activeCount = Math.round(segs * fillRatio);
   const out: string[] = [];
   for (let i = 0; i < segs; i++) {
     const isActive = i < activeCount;
