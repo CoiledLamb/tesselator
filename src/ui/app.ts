@@ -29,6 +29,7 @@ import {
   findParentSplit,
   listCells,
   randomizeBspPartition,
+  randomizeCellContents,
   removeCellFromTree,
   splitCellInTree,
   swapSplitChildren,
@@ -682,13 +683,22 @@ export class TesselatorStudio {
   private shuffleBspGrid(): void {
     const dim = getDocDimensions(this.doc);
     const showRules = this.doc.ruleWidth > 0.05;
-    this.doc.root = randomizeBspPartition(
+    const partitioned = randomizeBspPartition(
       this.doc.root,
       dim.width - this.doc.outerMargin * 2,
       dim.height - this.doc.outerMargin * 2,
       Math.random,
       showRules
     );
+    this.doc.root = randomizeCellContents(
+      partitioned,
+      dim.width,
+      dim.height,
+      this.doc.outerMargin,
+      this.doc.gutter,
+      Math.random
+    );
+    this.renderCellInspector();
     this.commitHistory(true);
     this.scheduleRender(false, false);
   }

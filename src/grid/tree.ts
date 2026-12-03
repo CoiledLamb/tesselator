@@ -1,11 +1,16 @@
 import type {
   CellContent,
+  ColorRole,
   ComputedCell,
   ComputedDivider,
   GridNode,
   LeafCell,
+  PlateBackdropId,
+  PrimitiveContent,
   Rect,
   SplitNode,
+  StructuralPrimitiveId,
+  TypeContent,
 } from '../types';
 
 let seq = 1;
@@ -282,4 +287,188 @@ export function randomizeBspPartition(
   };
 
   return build(leaves, Math.max(100, width), Math.max(100, height));
+}
+
+function pick<T>(arr: readonly T[], rng: () => number): T {
+  return arr[Math.floor(rng() * arr.length)];
+}
+
+const PRIM_POOL: readonly StructuralPrimitiveId[] = [
+  'stripes',
+  'x-cross',
+  'circles',
+  'checker',
+  'hatch',
+  'meter',
+];
+
+const PRIM_MAX_VAR: Record<StructuralPrimitiveId, number> = {
+  stripes: 3,
+  'x-cross': 1,
+  circles: 2,
+  checker: 3,
+  hatch: 3,
+  meter: 3,
+};
+
+const BACKDROP_POOL: readonly PlateBackdropId[] = [
+  'none',
+  'square-grid',
+  'concentric-rings',
+  'diagonal-hatch',
+];
+
+function makeRandomPrimitive(rect: Rect, bg: ColorRole, rng: () => number): PrimitiveContent {
+  const aspect = rect.w / Math.max(1, rect.h);
+  // Bias primitive choice subtly toward the cell's new proportions
+  let primitiveId: StructuralPrimitiveId;
+  if (aspect > 2.2 || aspect < 0.45) {
+    primitiveId = pick(['stripes', 'meter', 'hatch', 'circles', 'checker'] as const, rng);
+  } else {
+    primitiveId = pick(PRIM_POOL, rng);
+  }
+  const variant = Math.floor(rng() * PRIM_MAX_VAR[primitiveId]);
+  const direction: 'h' | 'v' =
+    aspect > 1.4 ? (rng() < 0.7 ? 'h' : 'v') : aspect < 0.7 ? (rng() < 0.7 ? 'v' : 'h') : rng() < 0.5 ? 'h' : 'v';
+
+  const ink: ColorRole = bg === 'ink' ? 'paper' : rng() < 0.22 ? 'spot' : 'ink';
+  const accentInk: ColorRole = ink === 'spot' ? 'ink' : 'spot';
+  const count =
+    primitiveId === 'circles'
+      ? 2 + Math.floor(rng() * 5)
+      : primitiveId === 'checker'
+        ? 3 + Math.floor(rng() * 6)
+        : 5 + Math.floor(rng() * 11);
+  const strokeWidth =
+    primitiveId === 'meter'
+      ? Math.round((2.5 + rng() * 6.5) * 10) / 10
+      : Math.round((1.2 + rng() * 2.4) * 10) / 10;
+
+  return {
+    kind: 'primitive',
+    primitiveId,
+    ink,
+    accentInk,
+    variant,
+    count,
+    strokeWidth,
+    direction,
+    filled: primitiveId === 'circles' && rng() < 0.35,
+    caption: '',
+  };
+}
+
+/**
+ * Remixes cell styles, structural primitives, plate backdrops, and aspect-aware typography
+ * treatments across the tree while preserving all user text and uploaded plate images.
+ */
+export function randomizeCellContents(
+  root: GridNode,
+  width: number,
+  height: number,
+  outerMargin: number,
+  gutter: number,
+  rng: () => number
+): GridNode {
+  const { cells } = computeLayout(root, width, height, outerMargin, gutter);
+  const rectById = new Map<string, Rect>(cells.map((c) => [c.cell.id, c.rect]));
+
+  // Keep ink/spot inversions tasteful (at most ~25% of cells inverted)
+  let accentSlots = Math.max(1, Math.floor(cells.length * 0.28));
+
+  const mapNode = (node: GridNode): GridNode => {
+    if (node.kind === 'split') {
+      return { ...node, a: mapNode(node.a), b: mapNode(node.b) };
+    }
+    const rect = rectById.get(node.id) ?? { x: 0, y: 0, w: 300, h: 300 };
+    const aspect = rect.w / Math.max(1, rect.h);
+
+    let nextBg: ColorRole = 'paper';
+    if (accentSlots > 0 && rng() < 0.26) {
+      nextBg = rng() < 0.58 ? 'ink' : 'spot';
+      accentSlots--;
+    }
+
+    const c = node.content;
+
+    if (c.kind === 'plate') {
+      const plateBg: ColorRole = nextBg === 'ink' ? 'paper' : nextBg;
+      return {
+        ...node,
+        bg: plateBg,
+        content: {
+          ...c,
+          backdrop: pick(BACKDROP_POOL, rng),
+        },
+      };
+    }
+
+    if (c.kind === 'primitive') {
+      const prim = makeRandomPrimitive(rect, nextBg, rng);
+      return {
+        ...node,
+        bg: nextBg,
+        pad: prim.primitiveId === 'circles' || prim.primitiveId === 'meter' ? 12 : rng() < 0.3 ? 8 : 0,
+        content: prim,
+      };
+    }
+
+    if (c.kind === 'solid') {
+      if (rng() < 0.65) {
+        const prim = makeRandomPrimitive(rect, nextBg, rng);
+        return {
+          ...node,
+          bg: nextBg,
+          pad: prim.primitiveId === 'circles' || prim.primitiveId === 'meter' ? 12 : 0,
+          content: prim,
+        };
+      }
+      return {
+        ...node,
+        bg: rng() < 0.5 ? 'spot' : 'ink',
+        content: { kind: 'solid' },
+      };
+    }
+
+    // TYPE cell: preserve user's exact text, remix flow mode/alignment/contrast to fit new cell aspect!
+    const text = c.text.trim();
+    const isShortDisplay = !text.includes('\n') && text.length <= 24;
+    const ink: ColorRole = nextBg === 'ink' ? 'paper' : nextBg === 'spot' ? 'ink' : rng() < 0.15 ? 'spot' : 'ink';
+
+    let mode: TypeContent['mode'] = c.mode;
+    let echoCount = 1;
+    let outlineOnly = false;
+
+    if (aspect < 0.42 && isShortDisplay) {
+      mode = 'rotated-90';
+      echoCount = rng() < 0.45 ? 1 + Math.floor(rng() * 3) : 1;
+    } else if (isShortDisplay && (aspect > 1.5 || rng() < 0.45)) {
+      mode = 'fit-display';
+      echoCount = rng() < 0.25 ? 2 : 1;
+      outlineOnly = echoCount === 1 && rng() < 0.18;
+    } else if (text.length > 48 && rng() < 0.45) {
+      mode = 'justified';
+    } else {
+      mode = rng() < 0.2 ? 'colophon' : 'standard';
+    }
+
+    const align = pick(['left', 'center', 'right'] as const, rng);
+    const valign = pick(['top', 'middle', 'bottom'] as const, rng);
+
+    return {
+      ...node,
+      bg: nextBg,
+      content: {
+        ...c,
+        mode,
+        ink,
+        align,
+        valign,
+        echoCount,
+        outlineOnly,
+      },
+    };
+  };
+
+  return mapNode(root);
 }
