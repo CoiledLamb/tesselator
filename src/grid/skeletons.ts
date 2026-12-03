@@ -160,7 +160,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
 
     const heroPlate = createLeafCell({
       id: 'gig-hero-plate',
-      pad: 14,
+      pad: 0,
       content: defaultPlate({
         label: 'DIPOLE STATIC FIELD',
         src: gigFieldUrl,
@@ -309,7 +309,7 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
 
     const coverPlate = createLeafCell({
       id: 'z-hero-plate',
-      pad: 14,
+      pad: 0,
       content: defaultPlate({
         label: 'SOLAR ECLIPSE ENGRAVING',
         src: zineEclipseUrl,
