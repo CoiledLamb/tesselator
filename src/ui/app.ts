@@ -182,6 +182,27 @@ function bindNumSlider(
   });
 }
 
+const DRAFTS_STORAGE_KEY = 'tesselator-drafts-v1';
+
+interface SavedDraft {
+  doc: TesselDocument;
+  selectedCellId: string;
+}
+
+function deepClone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
+function stripBlobUrls(node: TesselDocument['root']): TesselDocument['root'] {
+  if (node.kind === 'split') {
+    return { ...node, a: stripBlobUrls(node.a), b: stripBlobUrls(node.b) };
+  }
+  if (node.content.kind === 'plate' && node.content.src.startsWith('blob:')) {
+    return { ...node, content: { ...node.content, src: '' } };
+  }
+  return node;
+}
+
 export class TesselatorStudio {
   private root: HTMLElement;
   private doc: TesselDocument;
@@ -198,6 +219,8 @@ export class TesselatorStudio {
   private history: string[] = [];
   private historyIndex = -1;
   private historyDebounceTimer: number | null = null;
+  private drafts = new Map<SkeletonId, SavedDraft>();
+  private factoryFingerprints = new Map<SkeletonId, string>();
   private viewport!: ViewportController;
 
   // Cached DOM nodes
@@ -210,6 +233,7 @@ export class TesselatorStudio {
   private hudCellsEl!: HTMLElement;
   private undoBtnEl!: HTMLButtonElement;
   private redoBtnEl!: HTMLButtonElement;
+  private resetBtnEl!: HTMLButtonElement;
   private themeBtnEl!: HTMLButtonElement;
   private pngScaleBtnEl!: HTMLButtonElement;
   private formatBodyEl!: HTMLElement;
@@ -221,13 +245,27 @@ export class TesselatorStudio {
 
   constructor(root: HTMLElement) {
     this.root = root;
-    this.doc = createSkeletonDocument('gig-poster');
-    this.selectedCellId = 'gig-hero-plate';
+    for (const s of SKELETON_LIST) {
+      this.factoryFingerprints.set(s.id, JSON.stringify(createSkeletonDocument(s.id)));
+    }
+    const restoredActive = this.loadDraftsFromStorage();
+    const startDraft = restoredActive ? this.drafts.get(restoredActive) : undefined;
+    if (startDraft) {
+      this.doc = deepClone(startDraft.doc);
+      this.selectedCellId = startDraft.selectedCellId;
+    } else {
+      const startId = restoredActive ?? 'gig-poster';
+      this.doc = createSkeletonDocument(startId);
+      const cells = listCells(this.doc.root);
+      const plateCell = cells.find((c) => c.content.kind === 'plate');
+      this.selectedCellId = (plateCell ?? cells[0]).id;
+    }
     this.theme = getBenchTheme();
     window.name = this.sessionId;
 
     this.mountShell();
     this.bindGlobalEvents();
+    this.syncSkeletonTabs();
     this.renderFormatInspector();
     this.renderCellInspector();
     this.commitHistory(true);
@@ -260,6 +298,7 @@ export class TesselatorStudio {
               <button class="mode-tab${s.id === this.doc.skeletonId ? ' active' : ''}" data-skel="${s.id}" title="${s.tagline}">
                 <span class="code">${s.code}</span>
                 <span>${s.shortName}</span>
+                <span class="draft-dot" title="Saved draft"></span>
               </button>`
             ).join('')}
           </nav>
@@ -285,6 +324,7 @@ export class TesselatorStudio {
                 <button class="tool-btn" id="btn-swap-cell" title="Swap selected cell with its sibling (S)">SWAP [S]</button>
                 <button class="tool-btn" id="btn-del-cell" title="Remove selected cell & expand sibling (Del)">DEL</button>
                 <button class="tool-btn" id="btn-shuffle" title="Randomize BSP grid partitioning (R)">SHUFFLE [R]</button>
+                <button class="tool-btn" id="btn-reset-skel" title="Reset active template back to factory default" disabled>↺ RESET</button>
                 <button class="tool-btn" id="btn-load-json" title="Load .tesselator.json project">LOAD ↑</button>
               </div>
               <div class="stage-toolbar-right">
@@ -375,6 +415,7 @@ export class TesselatorStudio {
     this.hudCellsEl = this.q('#hud-cells');
     this.undoBtnEl = this.q('#btn-undo') as HTMLButtonElement;
     this.redoBtnEl = this.q('#btn-redo') as HTMLButtonElement;
+    this.resetBtnEl = this.q('#btn-reset-skel') as HTMLButtonElement;
     this.themeBtnEl = this.q('#btn-theme') as HTMLButtonElement;
     this.pngScaleBtnEl = this.q('#btn-png-scale') as HTMLButtonElement;
     this.formatBodyEl = this.q('#sec-format');
@@ -438,6 +479,7 @@ export class TesselatorStudio {
     this.q('#btn-swap-cell').addEventListener('click', () => this.swapSelectedParent());
     this.q('#btn-del-cell').addEventListener('click', () => this.deleteSelectedCell());
     this.q('#btn-shuffle').addEventListener('click', () => this.shuffleBspGrid());
+    this.resetBtnEl.addEventListener('click', () => this.resetCurrentSkeleton());
     this.q('#btn-crop-marks').addEventListener('click', () => {
       this.doc.showCropMarks = !this.doc.showCropMarks;
       this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
@@ -619,6 +661,7 @@ export class TesselatorStudio {
   private commitHistory(immediate = true): void {
     const push = () => {
       const snap = JSON.stringify({ doc: this.doc, selectedCellId: this.selectedCellId });
+      this.saveCurrentDraft();
       if (this.history[this.historyIndex] === snap) return;
       this.history = this.history.slice(0, this.historyIndex + 1);
       this.history.push(snap);
@@ -657,6 +700,7 @@ export class TesselatorStudio {
     };
     this.doc = parsed.doc;
     this.selectedCellId = parsed.selectedCellId;
+    this.saveCurrentDraft();
     this.syncSkeletonTabs();
     this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
     this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
@@ -703,21 +747,118 @@ export class TesselatorStudio {
     this.scheduleRender(false, false);
   }
 
-  private loadSkeleton(id: SkeletonId): void {
-    this.doc = createSkeletonDocument(id);
-    const cells = listCells(this.doc.root);
-    const plateCell = cells.find((c) => c.content.kind === 'plate');
-    this.selectedCellId = (plateCell ?? cells[0]).id;
+  private isDraftModified(id: SkeletonId, doc: TesselDocument): boolean {
+    const factory = this.factoryFingerprints.get(id);
+    if (!factory) return false;
+    return JSON.stringify(doc) !== factory;
+  }
+
+  private saveCurrentDraft(): void {
+    const id = this.doc.skeletonId;
+    if (this.isDraftModified(id, this.doc)) {
+      this.drafts.set(id, { doc: deepClone(this.doc), selectedCellId: this.selectedCellId });
+    } else {
+      this.drafts.delete(id);
+    }
     this.syncSkeletonTabs();
+    this.persistDraftsToStorage();
+  }
+
+  private persistDraftsToStorage(): void {
+    try {
+      const serialized: Partial<Record<SkeletonId, SavedDraft>> = {};
+      for (const [id, entry] of this.drafts.entries()) {
+        serialized[id] = {
+          selectedCellId: entry.selectedCellId,
+          doc: { ...entry.doc, root: stripBlobUrls(entry.doc.root) },
+        };
+      }
+      window.localStorage.setItem(
+        DRAFTS_STORAGE_KEY,
+        JSON.stringify({ activeId: this.doc.skeletonId, drafts: serialized })
+      );
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
+  }
+
+  private loadDraftsFromStorage(): SkeletonId | null {
+    try {
+      const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        activeId?: SkeletonId;
+        drafts?: Partial<Record<SkeletonId, SavedDraft>>;
+      };
+      const validIds = new Set<SkeletonId>(SKELETON_LIST.map((s) => s.id));
+      if (parsed.drafts && typeof parsed.drafts === 'object') {
+        for (const [key, entry] of Object.entries(parsed.drafts)) {
+          const id = key as SkeletonId;
+          if (!validIds.has(id) || !entry?.doc?.root) continue;
+          this.drafts.set(id, {
+            doc: { ...entry.doc, root: stripBlobUrls(entry.doc.root) },
+            selectedCellId: entry.selectedCellId || listCells(entry.doc.root)[0]?.id || '',
+          });
+        }
+      }
+      return parsed.activeId && validIds.has(parsed.activeId) ? parsed.activeId : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private loadSkeleton(id: SkeletonId): void {
+    if (id === this.doc.skeletonId) return;
+    if (this.historyDebounceTimer !== null) {
+      this.commitHistory(true);
+    } else {
+      this.saveCurrentDraft();
+    }
+
+    const saved = this.drafts.get(id);
+    if (saved) {
+      this.doc = deepClone(saved.doc);
+      this.selectedCellId = saved.selectedCellId;
+    } else {
+      this.doc = createSkeletonDocument(id);
+      const cells = listCells(this.doc.root);
+      const plateCell = cells.find((c) => c.content.kind === 'plate');
+      this.selectedCellId = (plateCell ?? cells[0]).id;
+    }
+    this.syncSkeletonTabs();
+    this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
+    this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
     this.renderFormatInspector();
     this.renderCellInspector();
     this.scheduleRender(true, 'immediate');
   }
 
+  private resetCurrentSkeleton(): void {
+    const id = this.doc.skeletonId;
+    const meta = SKELETON_LIST.find((s) => s.id === id);
+    this.doc = createSkeletonDocument(id);
+    const cells = listCells(this.doc.root);
+    const plateCell = cells.find((c) => c.content.kind === 'plate');
+    this.selectedCellId = (plateCell ?? cells[0]).id;
+    this.drafts.delete(id);
+    this.syncSkeletonTabs();
+    this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
+    this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
+    this.renderFormatInspector();
+    this.renderCellInspector();
+    this.scheduleRender(true, 'immediate');
+    showBenchToast(`RESET ${meta?.shortName ?? id.toUpperCase()} TO DEFAULT (CTRL+Z TO UNDO)`);
+  }
+
   private syncSkeletonTabs(): void {
     this.root.querySelectorAll<HTMLButtonElement>('#skeleton-tabs .mode-tab').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.skel === this.doc.skeletonId);
+      const sk = btn.dataset.skel as SkeletonId;
+      btn.classList.toggle('active', sk === this.doc.skeletonId);
+      btn.classList.toggle('has-draft', this.drafts.has(sk));
     });
+    if (this.resetBtnEl) {
+      this.resetBtnEl.disabled = !this.drafts.has(this.doc.skeletonId);
+    }
   }
 
   private splitSelected(axis: 'h' | 'v'): void {

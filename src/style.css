@@ -95,6 +95,18 @@
   color: var(--accent-signal);
 }
 
+.mode-tab .draft-dot {
+  width: 5px;
+  height: 5px;
+  background: var(--accent-warn);
+  display: none;
+  flex-shrink: 0;
+}
+
+.mode-tab.has-draft .draft-dot {
+  display: inline-block;
+}
+
 .export-actions {
   display: flex;
   align-items: stretch;
