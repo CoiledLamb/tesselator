@@ -1,3 +1,4 @@
+import bookDragonUrl from '../assets/book-dragon.jpg';
 import sleeveSpectrumUrl from '../assets/sleeve-spectrum.jpg';
 import zineEclipseUrl from '../assets/zine-eclipse.jpg';
 import type {
@@ -525,9 +526,12 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
     const plate = createLeafCell({
       id: 'bk-hero-plate',
       bg: 'spot',
-      pad: 24,
+      pad: 26,
       content: defaultPlate({
-        label: 'BOOK COVER PLATE',
+        label: 'HEIGHWAY DRAGON CURVE',
+        src: bookDragonUrl,
+        fit: 'contain',
+        multiplyKnockout: true,
       }),
     });
 
