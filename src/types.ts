@@ -1,7 +1,7 @@
 import type { BenchFormatId } from 'brutalbench/formats';
 import type { BenchPaletteId } from 'brutalbench/palettes';
 
-export type SkeletonId = 'manifesto' | 'perspective' | 'signal' | 'specimen' | 'blank';
+export type SkeletonId = 'gig-poster' | 'zine' | 'sleeve' | 'book' | 'blank';
 
 export type ColorRole = 'paper' | 'ink' | 'spot';
 

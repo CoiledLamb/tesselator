@@ -16,47 +16,45 @@ export interface SkeletonMeta {
 
 export const SKELETON_LIST: SkeletonMeta[] = [
   {
-    id: 'manifesto',
+    id: 'gig-poster',
     code: '01',
-    shortName: 'MANIFESTO',
-    tagline: 'Acid-lime ruled cellular grid with vertical rail, stripes, X-box & plate slot',
+    shortName: 'GIG POSTER',
+    tagline: '11×17 tabloid concert & event flyer grid with display banner, lineup & art plate',
   },
   {
-    id: 'perspective',
+    id: 'zine',
     code: '02',
-    shortName: 'PERSPECTIVE',
-    tagline: 'Rotated echoed display rail, technical meter, framed cells & index footer',
+    shortName: 'A5 ZINE',
+    tagline: '148×210mm independent zine cover with issue header, vertical rail & colophon',
   },
   {
-    id: 'signal',
+    id: 'sleeve',
     code: '03',
-    shortName: 'SIGNAL',
-    tagline: 'Vertical rotated headline rail, hazard slashes, gradient meter & hero plate',
+    shortName: '12" SLEEVE',
+    tagline: '1:1 square vinyl & album sleeve with spine rail, hero plate & tracklist block',
   },
   {
-    id: 'specimen',
+    id: 'book',
     code: '04',
-    shortName: 'SPECIMEN',
-    tagline: 'Retro paperback / bold display bands, corner-badged plate & ring trail',
+    shortName: 'BOOK COVER',
+    tagline: '5×8 paperback monograph layout with guttered title, spot plate & synopsis footer',
   },
   {
     id: 'blank',
     code: '05',
-    shortName: 'BLANK CELL',
-    tagline: 'Single open cell ready for freehand H / V recursive splitting',
+    shortName: 'BLANK',
+    tagline: 'Single open 4:5 cell ready for freehand H / V recursive splitting',
   },
 ];
 
 const MONO = "'IBM Plex Mono', ui-monospace, monospace";
-const PIXEL = "'Silkscreen', 'IBM Plex Mono', monospace";
-const DOT_CJK = "'DotGothic16', 'IBM Plex Mono', monospace";
 const SANS = "'Inter', 'Helvetica Neue', Arial, sans-serif";
 const SPACE = "'Space Grotesk', sans-serif";
 
 export function defaultType(partial?: Partial<TypeContent>): TypeContent {
   return {
     kind: 'type',
-    text: 'TESSELATOR',
+    text: 'HEADLINE',
     mode: 'standard',
     fontFamily: SANS,
     sizePct: 4.5,
@@ -82,10 +80,11 @@ export function defaultPrimitive(partial?: Partial<PrimitiveContent>): Primitive
     ink: 'ink',
     accentInk: 'spot',
     variant: 0,
-    count: 14,
+    count: 10,
     strokeWidth: 2,
     direction: 'h',
     filled: false,
+    caption: '',
     ...partial,
   };
 }
@@ -109,517 +108,469 @@ export function defaultPlate(partial?: Partial<PlateContent>): PlateContent {
 }
 
 export function createSkeletonDocument(id: SkeletonId): TesselDocument {
-  if (id === 'manifesto') {
-    // Modeled directly after the Acid Lime cellular poster reference!
-    const leftTop = createLeafCell({
-      id: 'm-left-vert',
-      pad: 8,
+  if (id === 'gig-poster') {
+    // 01 GIG POSTER — 11×17 tabloid concert / show flyer
+    const topMetaL = createLeafCell({
+      id: 'gig-meta-l',
+      pad: 14,
       content: defaultType({
-        text: '我們被持續不斷的資訊革命改造著',
-        mode: 'vertical',
-        fontFamily: DOT_CJK,
-        sizePct: 3.1,
-        weight: 700,
-        lineHeight: 1.15,
-        align: 'center',
-        valign: 'top',
-      }),
-    });
-    const leftBot = createLeafCell({
-      id: 'm-left-circles',
-      pad: 10,
-      content: defaultPrimitive({
-        primitiveId: 'circles',
-        count: 3,
-        direction: 'v',
-        strokeWidth: 2.2,
-        filled: false,
-      }),
-    });
-    const leftCol = createSplitNode('h', 0.72, leftTop, leftBot, true, 'sp-m-left');
-
-    const topStrip = createLeafCell({
-      id: 'm-top-just',
-      pad: 12,
-      content: defaultType({
-        text: 'WE ARE BEING TRANSFORMED BY THE CONTINUOUS INFORMATION REVOLUTION, OVERWHELMED BY SYMBOLS, IMAGES (\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0) AND ILLUSIONS',
-        mode: 'justified',
-        fontFamily: PIXEL,
-        sizePct: 2.45,
-        weight: 400,
-        lineHeight: 1.24,
-        valign: 'middle',
-      }),
-    });
-
-    const heroPlate = createLeafCell({
-      id: 'm-hero-plate',
-      pad: 22,
-      content: defaultPlate({
-        label: 'DITHERED PLATE SLOT',
-        backdrop: 'none',
-      }),
-    });
-
-    const rightX = createLeafCell({
-      id: 'm-right-x',
-      pad: 0,
-      content: defaultPrimitive({
-        primitiveId: 'x-cross',
-        strokeWidth: 2,
-        caption: 'BRUTALBENCH PRESS\nTESSELATOR.STUDIO',
-      }),
-    });
-    const midRow = createSplitNode('v', 0.65, heroPlate, rightX, false, 'sp-m-mid');
-
-    const botStripes = createLeafCell({
-      id: 'm-bot-stripes',
-      pad: 0,
-      content: defaultPrimitive({
-        primitiveId: 'stripes',
-        variant: 0,
-        count: 14,
-        direction: 'h',
-      }),
-    });
-
-    const botDisplay = createLeafCell({
-      id: 'm-bot-display',
-      pad: 12,
-      content: defaultType({
-        text: '兆候\n画像\n幻想',
-        mode: 'fit-display',
-        fontFamily: DOT_CJK,
-        sizePct: 8.8,
-        weight: 700,
-        lineHeight: 1.02,
-        align: 'center',
-        valign: 'middle',
-      }),
-    });
-    const botRow = createSplitNode('v', 0.62, botStripes, botDisplay, true, 'sp-m-bot');
-
-    const rightMain = createSplitNode(
-      'h',
-      0.16,
-      topStrip,
-      createSplitNode('h', 0.56, midRow, botRow, true, 'sp-m-body'),
-      true,
-      'sp-m-right'
-    );
-
-    const upperBody = createSplitNode('v', 0.13, leftCol, rightMain, true, 'sp-m-cols');
-    const footerBar = createLeafCell({
-      id: 'm-footer-disp',
-      pad: 8,
-      content: defaultType({
-        text: 'が溢れている',
-        mode: 'fit-display',
-        fontFamily: DOT_CJK,
-        sizePct: 9.2,
-        weight: 700,
-        align: 'center',
-        valign: 'middle',
-      }),
-    });
-
-    return {
-      v: 1,
-      skeletonId: 'manifesto',
-      formatId: '4:5',
-      customWidth: 880,
-      customHeight: 1100,
-      paletteId: 'acid-lime',
-      invertPalette: false,
-      customColors: { enabled: false, paper: '#DDF928', ink: '#0D0D0C', spot: '#0A6E36' },
-      outerMargin: 16,
-      gutter: 0,
-      ruleWidth: 2,
-      outerFrame: false,
-      showCropMarks: false,
-      root: createSplitNode('h', 0.89, upperBody, footerBar, true, 'sp-m-root'),
-    };
-  }
-
-  if (id === 'perspective') {
-    // Technical Swiss Grid inspired by PERSPECTIVE reference
-    const leftTitle = createLeafCell({
-      id: 'p-vert-echo',
-      pad: 10,
-      content: defaultType({
-        text: 'PERSPECTIVE',
-        mode: 'rotated-90',
-        fontFamily: SPACE,
-        sizePct: 9.8,
-        weight: 800,
-        trackingEm: 0.04,
-        outlineOnly: false,
-        echoCount: 3,
-        align: 'center',
-        valign: 'middle',
-      }),
-    });
-
-    const meterRail = createLeafCell({
-      id: 'p-meter',
-      pad: 4,
-      frame: 'hairline',
-      content: defaultPrimitive({
-        primitiveId: 'meter',
-        variant: 0,
-        direction: 'v',
-        count: 10,
-        ink: 'spot',
-        accentInk: 'ink',
-      }),
-    });
-
-    const leftBand = createSplitNode('v', 0.74, leftTitle, meterRail, false, 'sp-p-left');
-
-    const topPlate = createLeafCell({
-      id: 'p-top-grid',
-      pad: 12,
-      frame: 'hairline',
-      content: defaultPlate({
-        label: 'WAVE / DIAGRAM PLATE',
-        backdrop: 'square-grid',
-      }),
-    });
-
-    const noteCell = createLeafCell({
-      id: 'p-note',
-      pad: 10,
-      content: defaultType({
-        text: 'MODULAR GRID STUDY // CELLULAR SUBDIVISION SYSTEM FOR REPROGRAPHIC PRINT OUTPUT.',
+        text: 'LIVE IN CONCERT // SHOW NO. 01',
         mode: 'standard',
         fontFamily: MONO,
-        sizePct: 1.65,
-        weight: 500,
-        lineHeight: 1.45,
-        glyph: 'arrow-right',
+        sizePct: 2.0,
+        weight: 600,
+        trackingEm: 0.06,
+        align: 'left',
+        valign: 'middle',
       }),
     });
-
-    const midHero = createLeafCell({
-      id: 'p-hero',
-      pad: 18,
-      frame: 'hairline',
-      content: defaultPlate({
-        label: 'GLOBE / OBJECT PLATE',
-        backdrop: 'concentric-rings',
-      }),
-    });
-
-    const hatchRail = createLeafCell({
-      id: 'p-hatch',
-      pad: 0,
-      content: defaultPrimitive({
-        primitiveId: 'hatch',
-        variant: 1,
-        count: 14,
-        strokeWidth: 4,
-        ink: 'ink',
-      }),
-    });
-    const midSplit = createSplitNode('v', 0.88, midHero, hatchRail, false, 'sp-p-mid');
-
-    const botMeter = createLeafCell({
-      id: 'p-bot-meter',
-      pad: 0,
-      frame: 'hairline',
-      content: defaultPrimitive({
-        primitiveId: 'meter',
-        variant: 0,
-        direction: 'h',
-        count: 8,
-        ink: 'spot',
-        accentInk: 'ink',
-      }),
-    });
-
-    const botIndexLeft = createLeafCell({
-      id: 'p-idx-check',
-      pad: 6,
-      content: defaultPrimitive({
-        primitiveId: 'checker',
-        variant: 1,
-        count: 4,
-        ink: 'ink',
-      }),
-    });
-
-    const botIndexNum = createLeafCell({
-      id: 'p-idx-num',
-      pad: 8,
+    const topMetaR = createLeafCell({
+      id: 'gig-meta-r',
+      pad: 14,
       content: defaultType({
-        text: '07  13',
-        mode: 'fit-display',
-        fontFamily: SPACE,
-        sizePct: 5.5,
-        weight: 800,
+        text: 'FRI · OCT 24 · DOORS 8PM',
+        mode: 'standard',
+        fontFamily: MONO,
+        sizePct: 2.0,
+        weight: 600,
+        trackingEm: 0.06,
         align: 'right',
         valign: 'middle',
       }),
     });
-    const botFooter = createSplitNode('v', 0.48, botIndexLeft, botIndexNum, false, 'sp-p-foot');
+    const topBar = createSplitNode('v', 0.56, topMetaL, topMetaR, true, 'sp-gig-top');
 
-    const rightCol = createSplitNode(
-      'h',
-      0.22,
-      topPlate,
-      createSplitNode(
-        'h',
-        0.15,
-        noteCell,
-        createSplitNode(
-          'h',
-          0.62,
-          midSplit,
-          createSplitNode('h', 0.36, botMeter, botFooter, false, 'sp-p-bstack'),
-          false,
-          'sp-p-low'
-        ),
-        false,
-        'sp-p-r2'
-      ),
-      false,
-      'sp-p-right'
-    );
-
-    return {
-      v: 1,
-      skeletonId: 'perspective',
-      formatId: '1:1',
-      customWidth: 1000,
-      customHeight: 1000,
-      paletteId: 'paper-ink',
-      invertPalette: false,
-      customColors: { enabled: true, paper: '#E8E8E6', ink: '#121211', spot: '#1729F0' },
-      outerMargin: 24,
-      gutter: 14,
-      ruleWidth: 1.5,
-      outerFrame: true,
-      showCropMarks: false,
-      root: createSplitNode('v', 0.36, leftBand, rightCol, false, 'sp-p-root'),
-    };
-  }
-
-  if (id === 'signal') {
-    // Inspired by ELECTRIC & TOWERS / EPICUREANISM
-    const topStamp = createLeafCell({
-      id: 's-top-stamp',
-      pad: 8,
-      content: defaultPrimitive({
-        primitiveId: 'checker',
-        variant: 2,
-        count: 7,
-        ink: 'ink',
-      }),
-    });
-
-    const leftWord = createLeafCell({
-      id: 's-rot-word',
-      pad: 6,
+    const titleBand = createLeafCell({
+      id: 'gig-title',
+      pad: 16,
       content: defaultType({
-        text: 'ELECTRIC',
-        mode: 'rotated-90',
-        fontFamily: SANS,
-        sizePct: 12.2,
-        weight: 900,
+        text: 'HEADLINER',
+        mode: 'fit-display',
+        fontFamily: SPACE,
+        weight: 800,
         trackingEm: -0.02,
         align: 'center',
         valign: 'middle',
       }),
     });
 
-    const leftSlashes = createLeafCell({
-      id: 's-slashes',
-      pad: 4,
-      content: defaultPrimitive({
-        primitiveId: 'hatch',
-        variant: 1,
-        count: 6,
-        strokeWidth: 7,
+    const heroPlate = createLeafCell({
+      id: 'gig-hero-plate',
+      pad: 20,
+      content: defaultPlate({
+        label: 'POSTER ART / PLATE SLOT',
+        backdrop: 'square-grid',
       }),
     });
 
-    const leftGrad = createLeafCell({
-      id: 's-grad',
-      pad: 4,
-      content: defaultPrimitive({
-        primitiveId: 'meter',
-        variant: 1,
-        direction: 'v',
-        count: 1,
-        ink: 'ink',
-        accentInk: 'spot',
-      }),
-    });
-
-    const leftMeta = createLeafCell({
-      id: 's-meta',
-      pad: 8,
+    const lineup = createLeafCell({
+      id: 'gig-lineup',
+      pad: 16,
       content: defaultType({
-        text: 'BRUTALBENCH // 03',
-        mode: 'colophon',
+        text: 'WITH SPECIAL GUESTS\n\nSUPPORT ACT 01\nSUPPORT ACT 02\nLOCAL OPENER',
+        mode: 'standard',
         fontFamily: MONO,
-        sizePct: 1.8,
-        weight: 700,
-        align: 'center',
+        sizePct: 2.35,
+        weight: 600,
+        lineHeight: 1.45,
+        align: 'left',
+        valign: 'top',
+      }),
+    });
+
+    const accentStripes = createLeafCell({
+      id: 'gig-stripes',
+      pad: 0,
+      content: defaultPrimitive({
+        primitiveId: 'stripes',
+        count: 10,
+        variant: 0,
+        direction: 'h',
+      }),
+    });
+
+    const rightRail = createSplitNode('h', 0.68, lineup, accentStripes, true, 'sp-gig-right');
+    const midBand = createSplitNode('v', 0.65, heroPlate, rightRail, true, 'sp-gig-mid');
+
+    const venueInfo = createLeafCell({
+      id: 'gig-venue',
+      pad: 16,
+      content: defaultType({
+        text: 'VENUE NAME — 124 MAIN ST.\nALL AGES · $15 ADV / $20 DOOR',
+        mode: 'standard',
+        fontFamily: MONO,
+        sizePct: 2.25,
+        weight: 600,
+        lineHeight: 1.4,
+        align: 'left',
         valign: 'middle',
       }),
     });
 
-    const leftMid = createSplitNode(
-      'v',
-      0.66,
-      leftWord,
-      createSplitNode('h', 0.34, leftSlashes, leftGrad, false, 'sp-s-accent'),
-      false,
-      'sp-s-mid'
-    );
-
-    const leftCol = createSplitNode(
-      'h',
-      0.14,
-      topStamp,
-      createSplitNode('h', 0.9, leftMid, leftMeta, false, 'sp-s-l2'),
-      false,
-      'sp-s-left'
-    );
-
-    const rightHero = createLeafCell({
-      id: 's-hero',
-      pad: 16,
-      frame: 'hairline',
-      content: defaultPlate({
-        label: 'SIGNAL HERO PLATE',
-        backdrop: 'concentric-rings',
-        cornerBadge: '5G // 01',
+    const ticketBox = createLeafCell({
+      id: 'gig-ticket-box',
+      pad: 0,
+      content: defaultPrimitive({
+        primitiveId: 'x-cross',
+        strokeWidth: 1.5,
+        caption: 'TICKETS AT DOOR',
       }),
     });
 
+    const footBand = createSplitNode('v', 0.72, venueInfo, ticketBox, true, 'sp-gig-foot');
+
+    const bodyAndFoot = createSplitNode('h', 0.82, midBand, footBand, true, 'sp-gig-lower');
+    const titleAndLower = createSplitNode('h', 0.2, titleBand, bodyAndFoot, true, 'sp-gig-body');
+    const root = createSplitNode('h', 0.06, topBar, titleAndLower, true, 'sp-gig-root');
+
     return {
       v: 1,
-      skeletonId: 'signal',
-      formatId: '4:5',
+      skeletonId: 'gig-poster',
+      formatId: '11x17',
       customWidth: 880,
-      customHeight: 1100,
-      paletteId: 'phosphor-cyan',
+      customHeight: 1360,
+      paletteId: 'paper-ink',
       invertPalette: false,
-      customColors: { enabled: false, paper: '#0B1628', ink: '#5BE0FF', spot: '#4AF27D' },
-      outerMargin: 22,
-      gutter: 12,
+      customColors: { enabled: false, paper: '#EBE7DF', ink: '#0D0D0C', spot: '#35A8A1' },
+      outerMargin: 24,
+      gutter: 0,
       ruleWidth: 1.5,
       outerFrame: true,
       showCropMarks: false,
-      root: createSplitNode('v', 0.27, leftCol, rightHero, false, 'sp-s-root'),
+      root,
     };
   }
 
-  if (id === 'specimen') {
-    // Inspired by ASTRAL PROJECTION & EYES ON THE FUTURE
-    const header = createLeafCell({
-      id: 'sp-head',
-      pad: 10,
+  if (id === 'zine') {
+    // 02 A5 ZINE — 148×210mm independent zine / chapbook cover
+    const issueL = createLeafCell({
+      id: 'z-issue-l',
+      pad: 12,
       content: defaultType({
-        text: 'EYES ON',
+        text: 'ISSUE NO. 01',
+        mode: 'standard',
+        fontFamily: MONO,
+        sizePct: 2.1,
+        weight: 700,
+        trackingEm: 0.08,
+        valign: 'middle',
+      }),
+    });
+    const issueR = createLeafCell({
+      id: 'z-issue-r',
+      pad: 12,
+      content: defaultType({
+        text: 'AUTUMN EDITION · 32 PP',
+        mode: 'standard',
+        fontFamily: MONO,
+        sizePct: 1.9,
+        weight: 500,
+        trackingEm: 0.06,
+        align: 'right',
+        valign: 'middle',
+      }),
+    });
+    const issueBar = createSplitNode('v', 0.45, issueL, issueR, true, 'sp-z-top');
+
+    const zineTitle = createLeafCell({
+      id: 'z-title',
+      pad: 16,
+      content: defaultType({
+        text: 'ZINE TITLE',
         mode: 'fit-display',
         fontFamily: SANS,
-        sizePct: 13.5,
         weight: 900,
-        trackingEm: -0.03,
-        align: 'center',
+        trackingEm: -0.02,
+        align: 'left',
         valign: 'middle',
       }),
     });
 
-    const hero = createLeafCell({
-      id: 'sp-plate',
-      bg: 'spot',
-      pad: 18,
+    const sideRail = createLeafCell({
+      id: 'z-rail',
+      pad: 8,
+      content: defaultType({
+        text: 'INDEPENDENT PRINT EDITION',
+        mode: 'rotated-90',
+        fontFamily: MONO,
+        sizePct: 2.3,
+        weight: 700,
+        trackingEm: 0.14,
+        echoCount: 1,
+      }),
+    });
+
+    const coverPlate = createLeafCell({
+      id: 'z-hero-plate',
+      pad: 22,
       content: defaultPlate({
-        label: 'HERO SPECIMEN PLATE',
-        backdrop: 'none',
-        cornerBadge: 'N1',
-        multiplyKnockout: true,
+        label: 'COVER ILLUSTRATION / PLATE',
+        cornerBadge: '01',
       }),
     });
 
-    const sub = createLeafCell({
-      id: 'sp-sub',
-      pad: 10,
+    const midRow = createSplitNode('v', 0.13, sideRail, coverPlate, true, 'sp-z-mid');
+
+    const blurb = createLeafCell({
+      id: 'z-blurb',
+      pad: 14,
       content: defaultType({
-        text: 'THE FUTURE',
-        mode: 'fit-display',
-        fontFamily: SANS,
-        sizePct: 8.6,
-        weight: 900,
-        align: 'center',
+        text: 'ESSAYS, PHOTOGRAPHY, NOTES AND PRINTED MATTER. EDITED AND ASSEMBLED FOR SMALL-RUN RISOGRAPH DISTRIBUTION.',
+        mode: 'justified',
+        fontFamily: MONO,
+        sizePct: 1.95,
+        weight: 500,
+        lineHeight: 1.42,
         valign: 'middle',
-        glyph: 'star-rule',
       }),
     });
 
-    const trail = createLeafCell({
-      id: 'sp-trail',
-      pad: 8,
-      frame: 'pill',
-      content: defaultPrimitive({
-        primitiveId: 'circles',
-        variant: 1,
-        count: 7,
-        direction: 'h',
-        strokeWidth: 2.2,
+    const colophon = createLeafCell({
+      id: 'z-colophon',
+      pad: 14,
+      content: defaultType({
+        text: 'IMPRINT PRESS\nCITY, YEAR\nEDITION OF 100',
+        mode: 'colophon',
+        fontFamily: MONO,
+        sizePct: 1.85,
+        weight: 600,
+        lineHeight: 1.45,
+        align: 'right',
+        valign: 'middle',
       }),
     });
 
-    const stamp = createLeafCell({
-      id: 'sp-stamp',
-      pad: 8,
-      bg: 'ink',
-      content: defaultPrimitive({
-        primitiveId: 'checker',
-        variant: 0,
-        count: 5,
-        ink: 'paper',
-      }),
-    });
-    const footer = createSplitNode('v', 0.72, trail, stamp, false, 'sp-sp-foot');
+    const footRow = createSplitNode('v', 0.68, blurb, colophon, true, 'sp-z-foot');
+
+    const lower = createSplitNode('h', 0.78, midRow, footRow, true, 'sp-z-lower');
+    const body = createSplitNode('h', 0.2, zineTitle, lower, true, 'sp-z-body');
+    const root = createSplitNode('h', 0.07, issueBar, body, true, 'sp-z-root');
 
     return {
       v: 1,
-      skeletonId: 'specimen',
-      formatId: '4:5',
-      customWidth: 880,
-      customHeight: 1100,
-      paletteId: 'riso-vermilion',
+      skeletonId: 'zine',
+      formatId: 'A5',
+      customWidth: 840,
+      customHeight: 1190,
+      paletteId: 'newsprint',
       invertPalette: false,
-      customColors: { enabled: false, paper: '#EFEBE1', ink: '#141413', spot: '#D93B26' },
+      customColors: { enabled: false, paper: '#E8E2D2', ink: '#171614', spot: '#C9442E' },
       outerMargin: 24,
-      gutter: 12,
-      ruleWidth: 3,
-      outerFrame: false,
+      gutter: 0,
+      ruleWidth: 1.5,
+      outerFrame: true,
       showCropMarks: false,
-      root: createSplitNode(
-        'h',
-        0.16,
-        header,
-        createSplitNode(
-          'h',
-          0.62,
-          hero,
-          createSplitNode('h', 0.45, sub, footer, true, 'sp-sp-low'),
-          true,
-          'sp-sp-mid'
-        ),
-        true,
-        'sp-sp-root'
-      ),
+      root,
     };
   }
 
-  // 05 BLANK CELL
+  if (id === 'sleeve') {
+    // 03 12" SLEEVE — 1:1 square vinyl / album / tape sleeve
+    const spineRail = createLeafCell({
+      id: 'sl-spine',
+      pad: 10,
+      content: defaultType({
+        text: 'ARTIST NAME — LP 001',
+        mode: 'rotated-90',
+        fontFamily: SPACE,
+        sizePct: 3.4,
+        weight: 800,
+        trackingEm: 0.08,
+        echoCount: 1,
+      }),
+    });
+
+    const sleevePlate = createLeafCell({
+      id: 'sl-hero-plate',
+      pad: 26,
+      content: defaultPlate({
+        label: 'ALBUM ARTWORK / PLATE SLOT',
+        backdrop: 'concentric-rings',
+      }),
+    });
+
+    const albumTitle = createLeafCell({
+      id: 'sl-title',
+      pad: 14,
+      content: defaultType({
+        text: 'ALBUM TITLE',
+        mode: 'fit-display',
+        fontFamily: SANS,
+        weight: 900,
+        align: 'left',
+        valign: 'middle',
+      }),
+    });
+
+    const tracklist = createLeafCell({
+      id: 'sl-tracks',
+      pad: 14,
+      content: defaultType({
+        text: 'A1 TRACK ONE    B1 TRACK FOUR\nA2 TRACK TWO    B2 TRACK FIVE\nA3 TRACK THREE  B3 TRACK SIX',
+        mode: 'standard',
+        fontFamily: MONO,
+        sizePct: 1.8,
+        weight: 500,
+        lineHeight: 1.48,
+        valign: 'middle',
+      }),
+    });
+
+    const botLeft = createSplitNode('h', 0.44, albumTitle, tracklist, true, 'sp-sl-bot-l');
+
+    const meterBar = createLeafCell({
+      id: 'sl-meter',
+      pad: 12,
+      content: defaultPrimitive({
+        primitiveId: 'meter',
+        count: 6,
+        variant: 0,
+        direction: 'h',
+      }),
+    });
+
+    const catalog = createLeafCell({
+      id: 'sl-catalog',
+      pad: 14,
+      content: defaultType({
+        text: '33⅓ RPM · STEREO\nCATALOG NO. 001',
+        mode: 'colophon',
+        fontFamily: MONO,
+        sizePct: 1.75,
+        weight: 600,
+        lineHeight: 1.45,
+        align: 'right',
+        valign: 'bottom',
+      }),
+    });
+
+    const botRight = createSplitNode('h', 0.45, meterBar, catalog, true, 'sp-sl-bot-r');
+    const bottomRow = createSplitNode('v', 0.64, botLeft, botRight, true, 'sp-sl-bot');
+    const rightMain = createSplitNode('h', 0.66, sleevePlate, bottomRow, true, 'sp-sl-main');
+    const root = createSplitNode('v', 0.13, spineRail, rightMain, true, 'sp-sl-root');
+
+    return {
+      v: 1,
+      skeletonId: 'sleeve',
+      formatId: '1:1',
+      customWidth: 1000,
+      customHeight: 1000,
+      paletteId: 'stark-bw',
+      invertPalette: false,
+      customColors: { enabled: false, paper: '#F5F5F3', ink: '#0A0A0A', spot: '#1A47D6' },
+      outerMargin: 28,
+      gutter: 0,
+      ruleWidth: 1.5,
+      outerFrame: true,
+      showCropMarks: false,
+      root,
+    };
+  }
+
+  if (id === 'book') {
+    // 04 BOOK COVER — 5×8 paperback / monograph cover
+    const author = createLeafCell({
+      id: 'bk-author',
+      pad: 8,
+      content: defaultType({
+        text: 'AUTHOR NAME',
+        mode: 'standard',
+        fontFamily: SPACE,
+        sizePct: 2.8,
+        weight: 700,
+        trackingEm: 0.06,
+        align: 'left',
+        valign: 'middle',
+      }),
+    });
+    const seriesNo = createLeafCell({
+      id: 'bk-series',
+      pad: 8,
+      content: defaultType({
+        text: 'SERIES NO. 01',
+        mode: 'standard',
+        fontFamily: MONO,
+        sizePct: 2.2,
+        weight: 600,
+        trackingEm: 0.08,
+        align: 'right',
+        valign: 'middle',
+      }),
+    });
+    const topMeta = createSplitNode('v', 0.62, author, seriesNo, false, 'sp-bk-top');
+
+    const title = createLeafCell({
+      id: 'bk-title',
+      pad: 6,
+      content: defaultType({
+        text: 'BOOK TITLE\nSUBTITLE LINE',
+        mode: 'fit-display',
+        fontFamily: SANS,
+        weight: 900,
+        lineHeight: 0.96,
+        align: 'left',
+        valign: 'middle',
+      }),
+    });
+
+    const plate = createLeafCell({
+      id: 'bk-hero-plate',
+      bg: 'spot',
+      pad: 24,
+      content: defaultPlate({
+        label: 'COVER PLATE / ILLUSTRATION',
+      }),
+    });
+
+    const note = createLeafCell({
+      id: 'bk-note',
+      pad: 8,
+      content: defaultType({
+        text: 'A SHORT EDITION NOTE OR SUBTITLE SUMMARY SET IN CLEAN MONOSPACE.',
+        mode: 'standard',
+        fontFamily: MONO,
+        sizePct: 2.0,
+        weight: 500,
+        lineHeight: 1.4,
+        align: 'left',
+        valign: 'middle',
+      }),
+    });
+
+    const checker = createLeafCell({
+      id: 'bk-checker',
+      pad: 4,
+      content: defaultPrimitive({
+        primitiveId: 'checker',
+        count: 4,
+      }),
+    });
+
+    const foot = createSplitNode('v', 0.72, note, checker, false, 'sp-bk-foot');
+
+    const lower = createSplitNode('h', 0.81, plate, foot, false, 'sp-bk-lower');
+    const body = createSplitNode('h', 0.22, title, lower, false, 'sp-bk-body');
+    const root = createSplitNode('h', 0.08, topMeta, body, false, 'sp-bk-root');
+
+    return {
+      v: 1,
+      skeletonId: 'book',
+      formatId: '5x8',
+      customWidth: 750,
+      customHeight: 1200,
+      paletteId: 'riso-vermilion',
+      invertPalette: false,
+      customColors: { enabled: false, paper: '#F1EDE4', ink: '#141212', spot: '#D93829' },
+      outerMargin: 28,
+      gutter: 14,
+      ruleWidth: 0,
+      outerFrame: false,
+      showCropMarks: false,
+      root,
+    };
+  }
+
+  // 05 BLANK — Single open 4:5 cell ready for freehand splitting
   return {
     v: 1,
     skeletonId: 'blank',

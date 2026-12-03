@@ -91,8 +91,8 @@ export class TesselatorStudio {
 
   constructor(root: HTMLElement) {
     this.root = root;
-    this.doc = createSkeletonDocument('manifesto');
-    this.selectedCellId = 'm-hero-plate';
+    this.doc = createSkeletonDocument('gig-poster');
+    this.selectedCellId = 'gig-hero-plate';
     this.theme = getBenchTheme();
 
     this.mountShell();
