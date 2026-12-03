@@ -12,7 +12,7 @@ import { BENCH_FORMATS, BenchFormatId } from 'brutalbench/formats';
 import { copyTextToClipboard, downloadTextFile } from 'brutalbench/io';
 import { BENCH_PALETTES, BenchPaletteId } from 'brutalbench/palettes';
 import { bindStudioShortcuts } from 'brutalbench/shortcuts';
-import { createBenchSwitcher } from 'brutalbench/switcher';
+import { mountBrandSwitcher } from 'brutalbench/switcher';
 import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
 import { attachDropzoneScrim, showBenchToast } from 'brutalbench/toast';
 import { createViewportController, ViewportController } from 'brutalbench/viewport';
@@ -242,11 +242,10 @@ export class TesselatorStudio {
     this.root.innerHTML = `
       <div class="studio">
         <header class="topbar">
-          <div class="brand">
+          <div class="brand" id="brand-launcher">
             ${TESSELATOR_MARK_SVG}
             ${TESSELATOR_WORDMARK_SVG}
           </div>
-          <div id="bench-switcher-slot"></div>
           <nav class="mode-tabs" id="skeleton-tabs">
             ${SKELETON_LIST.map(
               (s) => `
@@ -354,8 +353,8 @@ export class TesselatorStudio {
       </div>
     `;
 
-    const slot = this.root.querySelector<HTMLElement>('#bench-switcher-slot');
-    if (slot) slot.replaceWith(createBenchSwitcher({ currentApp: 'tesselator' }));
+    const brandEl = this.root.querySelector<HTMLElement>('#brand-launcher');
+    if (brandEl) mountBrandSwitcher(brandEl, { currentApp: 'tesselator' });
 
     this.stageEl = this.q('#viewport');
     this.artboardSurfaceEl = this.q('#artboard-surface');

@@ -11,7 +11,7 @@
 /* ==================== TOP BAR ==================== */
 .topbar {
   display: grid;
-  grid-template-columns: auto auto 1fr var(--inspector-w);
+  grid-template-columns: auto 1fr var(--inspector-w);
   align-items: stretch;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-hard);
