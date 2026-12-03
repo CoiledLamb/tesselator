@@ -1,3 +1,4 @@
+import sleeveSpectrumUrl from '../assets/sleeve-spectrum.jpg';
 import zineEclipseUrl from '../assets/zine-eclipse.jpg';
 import type {
   PlateContent,
@@ -386,10 +387,13 @@ export function createSkeletonDocument(id: SkeletonId): TesselDocument {
 
     const sleevePlate = createLeafCell({
       id: 'sl-hero-plate',
-      pad: 26,
+      pad: 14,
       content: defaultPlate({
-        label: 'SLEEVE PLATE · DROP ARTWORK',
-        backdrop: 'concentric-rings',
+        label: 'CRT SPECTRUM TRACE',
+        src: sleeveSpectrumUrl,
+        fit: 'cover',
+        multiplyKnockout: true,
+        backdrop: 'none',
       }),
     });
 
