@@ -687,7 +687,7 @@ export class TesselatorStudio {
       </div>
 
       <div class="inline-pair">
-        ${renderNumSlider({ id: 'rule', label: 'RULE WIDTH', value: this.doc.ruleWidth, min: 0, max: 4, hardMin: 0, hardMax: 16, step: 0.5, decimals: 1, unit: 'px' })}
+        ${renderNumSlider({ id: 'rule', label: 'RULE WIDTH', value: this.doc.ruleWidth, min: 0, max: 4, hardMin: 0, hardMax: 16, step: 0.1, decimals: 1, unit: 'px' })}
         <div class="seg-row cols-2" style="align-self:end">
           <button type="button" class="seg-btn${this.doc.outerFrame ? ' active' : ''}" id="btn-outer-frame">OUTER BOX</button>
           <button type="button" class="seg-btn${this.embedFontsInSvg ? ' active' : ''}" id="btn-embed-f">EMBED TTF</button>
@@ -732,7 +732,7 @@ export class TesselatorStudio {
       this.doc.gutter = v;
       this.scheduleRender();
     });
-    bindNumSlider(this.formatBodyEl, { id: 'rule', min: 0, max: 4, hardMin: 0, hardMax: 16, step: 0.5, decimals: 1 }, (v) => {
+    bindNumSlider(this.formatBodyEl, { id: 'rule', min: 0, max: 4, hardMin: 0, hardMax: 16, step: 0.1, decimals: 1 }, (v) => {
       this.doc.ruleWidth = v;
       this.scheduleRender();
     });
@@ -797,11 +797,11 @@ export class TesselatorStudio {
           </select>
         </div>
         <div class="inline-pair">
-          ${renderNumSlider({ id: 'tsize', label: 'SIZE', value: c.sizePct, min: 1.2, max: 16, hardMin: 0.5, hardMax: 40, step: 0.2, decimals: 1, unit: '%' })}
+          ${renderNumSlider({ id: 'tsize', label: 'SIZE', value: c.sizePct, min: 1.0, max: 16, hardMin: 0.5, hardMax: 40, step: 0.1, decimals: 1, unit: '%' })}
           ${renderNumSlider({ id: 'ttrack', label: 'TRACKING', value: c.trackingEm, min: -0.08, max: 0.24, hardMin: -0.25, hardMax: 1.0, step: 0.01, decimals: 2, unit: 'em' })}
         </div>
         <div class="inline-pair">
-          ${renderNumSlider({ id: 'tlead', label: 'LEADING', value: c.lineHeight, min: 0.82, max: 1.8, hardMin: 0.5, hardMax: 3.0, step: 0.04, decimals: 2 })}
+          ${renderNumSlider({ id: 'tlead', label: 'LEADING', value: c.lineHeight, min: 0.8, max: 1.8, hardMin: 0.5, hardMax: 3.0, step: 0.01, decimals: 2 })}
           ${renderNumSlider({ id: 'techo', label: 'ECHO STACK', value: c.echoCount, min: 1, max: 4, hardMin: 1, hardMax: 8, step: 1, unit: '×' })}
         </div>
         <div class="inline-pair">
@@ -885,7 +885,7 @@ export class TesselatorStudio {
         </div>
         <div class="inline-pair">
           ${renderNumSlider({ id: 'pcount', label: 'COUNT', value: c.count, min: 2, max: 28, hardMin: 1, hardMax: 80, step: 1 })}
-          ${renderNumSlider({ id: 'psw', label: 'STROKE', value: c.strokeWidth, min: 0.8, max: 10, hardMin: 0.2, hardMax: 32, step: 0.4, decimals: 1, unit: 'px' })}
+          ${renderNumSlider({ id: 'psw', label: 'STROKE', value: c.strokeWidth, min: 0.5, max: 10, hardMin: 0.2, hardMax: 32, step: 0.1, decimals: 1, unit: 'px' })}
         </div>
         <div class="ctrl-row">
           <div class="ctrl-label"><span>PRIMITIVE INK</span></div>
@@ -940,7 +940,7 @@ export class TesselatorStudio {
             <button type="button" class="seg-btn${c.flipX ? ' active' : ''}" id="btn-pflip">FLIP</button>
           </div>
         </div>
-        ${renderNumSlider({ id: 'pzoom', label: 'ZOOM', value: c.zoom, min: 0.4, max: 2.6, hardMin: 0.1, hardMax: 8.0, step: 0.05, decimals: 2, unit: '×' })}
+        ${renderNumSlider({ id: 'pzoom', label: 'ZOOM', value: c.zoom, min: 0.4, max: 2.6, hardMin: 0.1, hardMax: 8.0, step: 0.01, decimals: 2, unit: '×' })}
         <div class="ctrl-row">
           <div class="ctrl-label"><span>CELL BACKDROP</span></div>
           <div class="seg-row cols-4">
@@ -1068,7 +1068,7 @@ export class TesselatorStudio {
         c.fontFamily = (ev.target as HTMLSelectElement).value;
         this.scheduleRender();
       });
-      bindNumSlider(this.cellBodyEl, { id: 'tsize', min: 1.2, max: 16, hardMin: 0.5, hardMax: 40, step: 0.2, decimals: 1 }, (v) => {
+      bindNumSlider(this.cellBodyEl, { id: 'tsize', min: 1.0, max: 16, hardMin: 0.5, hardMax: 40, step: 0.1, decimals: 1 }, (v) => {
         c.sizePct = v;
         this.scheduleRender();
       });
@@ -1076,7 +1076,7 @@ export class TesselatorStudio {
         c.trackingEm = v;
         this.scheduleRender();
       });
-      bindNumSlider(this.cellBodyEl, { id: 'tlead', min: 0.82, max: 1.8, hardMin: 0.5, hardMax: 3.0, step: 0.04, decimals: 2 }, (v) => {
+      bindNumSlider(this.cellBodyEl, { id: 'tlead', min: 0.8, max: 1.8, hardMin: 0.5, hardMax: 3.0, step: 0.01, decimals: 2 }, (v) => {
         c.lineHeight = v;
         this.scheduleRender();
       });
@@ -1155,7 +1155,7 @@ export class TesselatorStudio {
         c.count = Math.round(v);
         this.scheduleRender();
       });
-      bindNumSlider(this.cellBodyEl, { id: 'psw', min: 0.8, max: 10, hardMin: 0.2, hardMax: 32, step: 0.4, decimals: 1 }, (v) => {
+      bindNumSlider(this.cellBodyEl, { id: 'psw', min: 0.5, max: 10, hardMin: 0.2, hardMax: 32, step: 0.1, decimals: 1 }, (v) => {
         c.strokeWidth = v;
         this.scheduleRender();
       });
@@ -1204,7 +1204,7 @@ export class TesselatorStudio {
         this.renderCellInspector();
         this.scheduleRender();
       });
-      bindNumSlider(this.cellBodyEl, { id: 'pzoom', min: 0.4, max: 2.6, hardMin: 0.1, hardMax: 8.0, step: 0.05, decimals: 2 }, (v) => {
+      bindNumSlider(this.cellBodyEl, { id: 'pzoom', min: 0.4, max: 2.6, hardMin: 0.1, hardMax: 8.0, step: 0.01, decimals: 2 }, (v) => {
         c.zoom = v;
         this.scheduleRender();
       });
