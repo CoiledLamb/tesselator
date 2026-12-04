@@ -1,5 +1,5 @@
 import type { BenchFormatId } from 'brutalbench/formats';
-import type { BenchPaletteId } from 'brutalbench/palettes';
+import type { BenchPalette, BenchPaletteId } from 'brutalbench/palettes';
 
 export type SkeletonId = 'gig-poster' | 'zine' | 'sleeve' | 'book' | 'blank';
 
@@ -107,6 +107,7 @@ export interface LeafCell {
 
 export type GridNode = SplitNode | LeafCell;
 
+/** Pre-palette-v2 custom colors; only read when migrating old project files. */
 export interface CustomPaletteOverride {
   enabled: boolean;
   paper: string;
@@ -122,7 +123,11 @@ export interface TesselDocument {
   customHeight: number;
   paletteId: BenchPaletteId;
   invertPalette: boolean;
-  customColors: CustomPaletteOverride;
+  /**
+   * Inline copy of a custom (or draft) palette, so a project file carries its colors to
+   * browsers whose IndexedDB never saw it. null for library palettes, resolved by paletteId.
+   */
+  palette: Omit<BenchPalette, 'id'> | null;
   outerMargin: number; // px (0..64)
   gutter: number; // px (0..32)
   ruleWidth: number; // px (0..4)

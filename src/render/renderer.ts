@@ -1,5 +1,5 @@
 import { getBenchFormat } from 'brutalbench/formats';
-import { getBenchPalette } from 'brutalbench/palettes';
+import { type BenchPaletteSpec, getBenchPalette, toBenchPaletteSpec } from 'brutalbench/palettes';
 import { computeLayout } from '../grid/tree';
 import type { ComputedCell, ComputedDivider, Rect, TesselDocument, TypeContent } from '../types';
 import {
@@ -31,12 +31,13 @@ export function getDocDimensions(doc: TesselDocument): {
   };
 }
 
+/** The doc's palette: its inline copy when it has one, else the library / bus palette by id. */
+export function resolveTesselPalette(doc: TesselDocument): BenchPaletteSpec {
+  return doc.palette ? toBenchPaletteSpec({ ...doc.palette, id: doc.paletteId }) : getBenchPalette(doc.paletteId);
+}
+
 export function resolveTesselColors(doc: TesselDocument): ResolvedColors {
-  if (doc.customColors.enabled) {
-    const { paper, ink, spot } = doc.customColors;
-    return doc.invertPalette ? { paper: ink, ink: paper, spot } : { paper, ink, spot };
-  }
-  const pal = getBenchPalette(doc.paletteId);
+  const pal = resolveTesselPalette(doc);
   const paper = pal.bg ?? (pal.isLightInk ? '#0D0D0C' : '#EBE7DF');
   const ink = pal.tones[0];
   const spot = pal.spotInk ?? pal.tones[1];

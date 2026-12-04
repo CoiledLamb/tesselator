@@ -10,13 +10,8 @@ import { BENCH_GENERATOR_KBD, type BenchCommand } from 'brutalbench/commands';
 import { BENCH_FORMATS, type BenchFormatId } from 'brutalbench/formats';
 import { copyTextToClipboard, downloadTextFile } from 'brutalbench/io';
 import { getBenchBrandLockup } from 'brutalbench/mascots';
-import {
-  type BenchPaletteId,
-  getAllBenchPalettes,
-  getBenchPalette,
-  removeCustomBenchPalette,
-  subscribeBenchPalettes,
-} from 'brutalbench/palettes';
+import { type BenchPaletteSpec, getBenchPalette, subscribeBenchPalettes } from 'brutalbench/palettes';
+import { type BenchPaletteEditorHandle, mountBenchPaletteEditor } from 'brutalbench/palette-editor';
 import { installBenchCommands } from 'brutalbench/palette';
 import { mountBrandSwitcher } from 'brutalbench/switcher';
 import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
@@ -69,7 +64,8 @@ import {
   snapToNearest,
   snapTreeToGrid,
 } from '../grid/layoutGrid';
-import { buildTesselSvg, getDocDimensions, resolveTesselColors } from '../render/renderer';
+import { buildTesselSvg, getDocDimensions, resolveTesselPalette } from '../render/renderer';
+import { normalizeTesselDoc } from '../render/docCompat';
 import type {
   CellFrameStyle,
   ColorRole,
@@ -238,6 +234,8 @@ export class TesselatorStudio {
   private doc: TesselDocument;
   private busController!: StudioBusController;
   private trayHandle: BenchTransferTrayHandle | null = null;
+  private paletteHost: HTMLElement | null = null;
+  private paletteEditor: BenchPaletteEditorHandle | null = null;
   private selectedCellId: string;
   private pngScale = 2;
   private embedFontsInSvg = true;
@@ -572,10 +570,12 @@ export class TesselatorStudio {
       try {
         const parsed = JSON.parse(await file.text()) as TesselDocument;
         if (parsed && parsed.v === 1 && parsed.root) {
-          this.doc = parsed;
+          this.doc = normalizeTesselDoc(parsed);
           const first = listCells(this.doc.root)[0];
           if (first) this.selectedCellId = first.id;
           this.syncSkeletonTabs();
+          this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
+          this.syncPaletteEditor();
           this.renderFormatInspector();
           this.renderCellInspector();
           this.scheduleRender(true);
@@ -803,6 +803,7 @@ export class TesselatorStudio {
     this.saveCurrentDraft();
     this.syncSkeletonTabs();
     this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
+    this.syncPaletteEditor();
     this.renderFormatInspector();
     this.renderCellInspector();
     this.syncHistoryButtons();
@@ -919,7 +920,7 @@ export class TesselatorStudio {
           const id = key as SkeletonId;
           if (!validIds.has(id) || !entry?.doc?.root) continue;
           this.drafts.set(id, {
-            doc: { ...entry.doc, root: stripBlobUrls(entry.doc.root) },
+            doc: normalizeTesselDoc({ ...entry.doc, root: stripBlobUrls(entry.doc.root) }),
             selectedCellId: entry.selectedCellId || listCells(entry.doc.root)[0]?.id || '',
           });
         }
@@ -950,6 +951,7 @@ export class TesselatorStudio {
     }
     this.syncSkeletonTabs();
     this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
+    this.syncPaletteEditor();
     this.renderFormatInspector();
     this.renderCellInspector();
     this.scheduleRender(true, 'immediate');
@@ -965,6 +967,7 @@ export class TesselatorStudio {
     this.drafts.delete(id);
     this.syncSkeletonTabs();
     this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
+    this.syncPaletteEditor();
     this.renderFormatInspector();
     this.renderCellInspector();
     this.scheduleRender(true, 'immediate');
@@ -1073,8 +1076,56 @@ export class TesselatorStudio {
 
   /* ==================== INSPECTOR: 01 FORMAT & 02 COLOR/GRID ==================== */
 
+  private updatePaletteBadge(): void {
+    const palBadge = this.root.querySelector('#badge-palette');
+    if (palBadge) palBadge.textContent = resolveTesselPalette(this.doc).name.split(' / ')[0];
+  }
+
+  /** Points the doc at a palette: by id, plus an inline copy when the id alone can't find it. */
+  private applyPalette(spec: BenchPaletteSpec): void {
+    this.doc.paletteId = spec.id;
+    // Customs live in one browser's IndexedDB and live editor drafts nowhere, so inline them.
+    const resolvable = !spec.isCustom && getBenchPalette(spec.id).id === spec.id;
+    this.doc.palette = resolvable
+      ? null
+      : {
+          name: spec.name,
+          family: 'custom',
+          ground: spec.ground,
+          ramp: spec.ramp.map((st) => ({ ...st })),
+          ...(spec.spots?.length ? { spots: [...spec.spots] } : {}),
+          ...(spec.interp ? { interp: spec.interp } : {}),
+        };
+  }
+
+  private syncPaletteEditor(): void {
+    this.paletteEditor?.setValue(this.doc.paletteId, this.doc.palette);
+  }
+
+  private bindPaletteEditor(): void {
+    // One editor for the app's lifetime, moved into each fresh inspector render so an
+    // open popover, its scroll and its draft survive inspector rebuilds.
+    if (!this.paletteHost) {
+      this.paletteHost = document.createElement('div');
+      this.paletteEditor = mountBenchPaletteEditor(this.paletteHost, {
+        currentApp: 'tesselator',
+        value: this.doc.paletteId,
+        onPreview: (spec) => {
+          this.applyPalette(spec);
+          this.scheduleRender(false, false);
+        },
+        onChange: (spec) => {
+          this.applyPalette(spec);
+          this.updatePaletteBadge();
+          this.scheduleRender(false, 'immediate');
+        },
+      });
+      this.syncPaletteEditor();
+    }
+    this.gridBodyEl.querySelector('.pal-editor-slot')?.replaceWith(this.paletteHost);
+  }
+
   private renderFormatInspector(): void {
-    const resolved = resolveTesselColors(this.doc);
     const dim = getDocDimensions(this.doc);
     const fmtSpec = BENCH_FORMATS.find((f) => f.id === this.doc.formatId);
     const fmtBadge = this.root.querySelector('#badge-format');
@@ -1082,13 +1133,7 @@ export class TesselatorStudio {
       fmtBadge.textContent = `${fmtSpec?.label ?? 'CUSTOM'} · ${dim.width}×${dim.height}`;
     }
 
-    const palSpec = getBenchPalette(this.doc.paletteId);
-    const palBadge = this.root.querySelector('#badge-palette');
-    if (palBadge) {
-      palBadge.textContent = this.doc.customColors.enabled
-        ? 'CUSTOM'
-        : (palSpec?.name.split(' / ')[0] ?? this.doc.paletteId);
-    }
+    this.updatePaletteBadge();
 
     // 01 FORMAT (collapsed by default)
     this.formatBodyEl.innerHTML = `
@@ -1119,31 +1164,8 @@ export class TesselatorStudio {
 
     // 02 COLOR & GRID
     const layoutGrid = getLayoutGrid(this.doc);
-    const activePalSpec = getBenchPalette(this.doc.paletteId);
     this.gridBodyEl.innerHTML = `
-      <div class="palette-grid">
-        ${getAllBenchPalettes()
-          .filter((p) => p.bg !== null)
-          .map(
-            (pal) => `
-          <button type="button" class="swatch-btn${!this.doc.customColors.enabled && this.doc.paletteId === pal.id ? ' active' : ''}" data-pal="${pal.id}" title="${escapeAttr(pal.isCustom ? `${pal.name} (Shift+Click to remove)` : pal.name)}">
-            <span class="swatch-chip" style="background:${pal.bg};--chip-fg:${pal.previewFg}"></span>
-            <span>${pal.name.split(' / ')[0]}</span>
-          </button>`
-          )
-          .join('')}
-      </div>
-      ${
-        !this.doc.customColors.enabled && activePalSpec.isCustom
-          ? `<button type="button" class="full-btn" id="btn-del-custom-pal">REMOVE CUSTOM PALETTE (${escapeHtml(activePalSpec.name)}) ×</button>`
-          : ''
-      }
-
-      <div class="color-pick-row">
-        <label class="color-pick"><input type="color" id="clr-paper" value="${resolved.paper}" /><span>PAPER</span></label>
-        <label class="color-pick"><input type="color" id="clr-ink" value="${resolved.ink}" /><span>INK</span></label>
-        <label class="color-pick"><input type="color" id="clr-spot" value="${resolved.spot}" /><span>SPOT</span></label>
-      </div>
+      <div class="pal-editor-slot"></div>
 
       <div class="inline-pair">
         ${renderNumSlider({ id: 'margin', label: 'MARGIN', value: this.doc.outerMargin, min: 0, max: 64, hardMin: 0, hardMax: 160, step: 1, unit: 'px' })}
@@ -1198,48 +1220,7 @@ export class TesselatorStudio {
       this.toggleCropMarks();
     });
 
-    this.gridBodyEl.querySelectorAll<HTMLButtonElement>('[data-pal]').forEach((btn) => {
-      btn.addEventListener('click', (ev) => {
-        const id = btn.dataset.pal as BenchPaletteId;
-        const spec = getBenchPalette(id);
-        if (ev.shiftKey && spec.isCustom) {
-          void removeCustomBenchPalette(id).then(() => {
-            if (this.doc.paletteId === id) this.doc.paletteId = 'paper-ink';
-            this.renderFormatInspector();
-            this.scheduleRender();
-            showBenchToast('REMOVED CUSTOM BUS PALETTE');
-          });
-          return;
-        }
-        this.doc.paletteId = id;
-        this.doc.customColors.enabled = false;
-        this.renderFormatInspector();
-        this.scheduleRender();
-      });
-    });
-
-    this.gridBodyEl.querySelector('#btn-del-custom-pal')?.addEventListener('click', () => {
-      const id = this.doc.paletteId;
-      void removeCustomBenchPalette(id).then(() => {
-        this.doc.paletteId = 'paper-ink';
-        this.renderFormatInspector();
-        this.scheduleRender();
-        showBenchToast('REMOVED CUSTOM BUS PALETTE');
-      });
-    });
-
-    const bindColor = (sel: string, key: 'paper' | 'ink' | 'spot') => {
-      this.gridBodyEl.querySelector<HTMLInputElement>(sel)?.addEventListener('input', (ev) => {
-        const cur = resolveTesselColors(this.doc);
-        this.doc.customColors = { ...cur, enabled: true, [key]: (ev.target as HTMLInputElement).value };
-        this.doc.invertPalette = false;
-        if (palBadge) palBadge.textContent = 'CUSTOM';
-        this.scheduleRender();
-      });
-    };
-    bindColor('#clr-paper', 'paper');
-    bindColor('#clr-ink', 'ink');
-    bindColor('#clr-spot', 'spot');
+    this.bindPaletteEditor();
 
     bindNumSlider(this.gridBodyEl, { id: 'margin', min: 0, max: 64, hardMin: 0, hardMax: 160, step: 1 }, (v) => {
       this.doc.outerMargin = v;
