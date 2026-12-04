@@ -1,22 +1,30 @@
-import { resolveSiblingUrl } from 'brutalbench/apps';
 import {
-  BenchAsset,
-  createBenchId,
-  getBenchAsset,
-  listBenchAssets,
-  parseBenchHashParams,
-  putBenchAsset,
-  subscribeBenchEvents,
+  type StudioBusController,
+  createStudioBusController,
 } from 'brutalbench/bus';
-import { BENCH_FORMATS, BenchFormatId } from 'brutalbench/formats';
+import { BENCH_FORMATS, type BenchFormatId } from 'brutalbench/formats';
 import { copyTextToClipboard, downloadTextFile } from 'brutalbench/io';
-import { BENCH_PALETTES, BenchPaletteId } from 'brutalbench/palettes';
+import { getBenchBrandLockup } from 'brutalbench/mascots';
+import {
+  type BenchPaletteId,
+  getAllBenchPalettes,
+  getBenchPalette,
+  removeCustomBenchPalette,
+  subscribeBenchPalettes,
+} from 'brutalbench/palettes';
 import { bindStudioShortcuts, isEditableTarget } from 'brutalbench/shortcuts';
 import { mountBrandSwitcher } from 'brutalbench/switcher';
 import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
 import { attachDropzoneScrim, showBenchToast } from 'brutalbench/toast';
-import { createViewportController, ViewportController } from 'brutalbench/viewport';
-import { getAllFontEntries, hydrateStudioFonts, importFontFiles } from '../engine/fonts';
+import { type BenchTransferTrayHandle, mountBenchTransferTray } from 'brutalbench/tray';
+import { createViewportController, type ViewportController } from 'brutalbench/viewport';
+import {
+  CURATED_FONTS,
+  getAllFontEntries,
+  importFontFiles,
+  removeBenchFont,
+  subscribeBenchFonts,
+} from '../engine/fonts';
 import {
   createSkeletonDocument,
   defaultPlate,
@@ -57,7 +65,6 @@ import type {
   TesselDocument,
   TypeFlowMode,
 } from '../types';
-import { TESSELATOR_MARK_SVG, TESSELATOR_WORDMARK_SVG } from './wordmark';
 
 type SectionId = 'format' | 'grid' | 'cell';
 
@@ -208,13 +215,13 @@ function stripBlobUrls(node: TesselDocument['root']): TesselDocument['root'] {
 export class TesselatorStudio {
   private root: HTMLElement;
   private doc: TesselDocument;
-  private sessionId = createBenchId('tess');
+  private busController!: StudioBusController;
+  private trayHandle: BenchTransferTrayHandle | null = null;
   private selectedCellId: string;
   private pngScale = 2;
   private embedFontsInSvg = true;
   private theme: 'dark' | 'light' = 'dark';
   private openSections: Record<SectionId, boolean> = { format: false, grid: true, cell: true };
-  private benchPlates: BenchAsset[] = [];
   private lastCells: ComputedCell[] = [];
   private lastDividers: ComputedDivider[] = [];
   private renderScheduled = false;
@@ -263,7 +270,6 @@ export class TesselatorStudio {
       this.selectedCellId = (plateCell ?? cells[0]).id;
     }
     this.theme = getBenchTheme();
-    window.name = this.sessionId;
 
     this.mountShell();
     this.bindGlobalEvents();
@@ -278,8 +284,13 @@ export class TesselatorStudio {
       this.syncThemeButton();
     });
 
-    void hydrateStudioFonts().then(() => {
+    subscribeBenchFonts(() => {
       this.renderCellInspector();
+      this.scheduleRender(false, false);
+    });
+
+    subscribeBenchPalettes(() => {
+      this.renderFormatInspector();
       this.scheduleRender(false, false);
     });
 
@@ -287,12 +298,13 @@ export class TesselatorStudio {
   }
 
   private mountShell(): void {
+    const brandLockup = getBenchBrandLockup('tesselator');
     this.root.innerHTML = `
       <div class="studio">
         <header class="topbar">
           <div class="brand" id="brand-launcher">
-            ${TESSELATOR_MARK_SVG}
-            ${TESSELATOR_WORDMARK_SVG}
+            ${brandLockup?.mascot ?? ''}
+            ${brandLockup?.wordmark ?? ''}
           </div>
           <nav class="mode-tabs" id="skeleton-tabs">
             ${SKELETON_LIST.map(
@@ -947,6 +959,9 @@ export class TesselatorStudio {
   private placePlateUrlInSelectedCell(src: string, label: string): void {
     const cell = this.getSelectedCell();
     if (!cell) return;
+    if (cell.content.kind === 'plate' && cell.content.src.startsWith('blob:') && cell.content.src !== src) {
+      URL.revokeObjectURL(cell.content.src);
+    }
     if (cell.content.kind !== 'plate') {
       cell.content = defaultPlate({ src, label });
     } else {
@@ -969,7 +984,7 @@ export class TesselatorStudio {
       fmtBadge.textContent = `${fmtSpec?.label ?? 'CUSTOM'} · ${dim.width}×${dim.height}`;
     }
 
-    const palSpec = BENCH_PALETTES.find((p) => p.id === this.doc.paletteId);
+    const palSpec = getBenchPalette(this.doc.paletteId);
     const palBadge = this.root.querySelector('#badge-palette');
     if (palBadge) {
       palBadge.textContent = this.doc.customColors.enabled
@@ -1005,18 +1020,25 @@ export class TesselatorStudio {
     `;
 
     // 02 COLOR & GRID
+    const activePalSpec = getBenchPalette(this.doc.paletteId);
     this.gridBodyEl.innerHTML = `
       <div class="palette-grid">
-        ${BENCH_PALETTES.filter((p) => p.bg !== null)
+        ${getAllBenchPalettes()
+          .filter((p) => p.bg !== null)
           .map(
             (pal) => `
-          <button type="button" class="swatch-btn${!this.doc.customColors.enabled && this.doc.paletteId === pal.id ? ' active' : ''}" data-pal="${pal.id}">
+          <button type="button" class="swatch-btn${!this.doc.customColors.enabled && this.doc.paletteId === pal.id ? ' active' : ''}" data-pal="${pal.id}" title="${escapeAttr(pal.isCustom ? `${pal.name} (Shift+Click to remove)` : pal.name)}">
             <span class="swatch-chip" style="background:${pal.bg};--chip-fg:${pal.previewFg}"></span>
             <span>${pal.name.split(' / ')[0]}</span>
           </button>`
           )
           .join('')}
       </div>
+      ${
+        !this.doc.customColors.enabled && activePalSpec.isCustom
+          ? `<button type="button" class="full-btn" id="btn-del-custom-pal">REMOVE CUSTOM PALETTE (${escapeHtml(activePalSpec.name)}) ×</button>`
+          : ''
+      }
 
       <div class="color-pick-row">
         <label class="color-pick"><input type="color" id="clr-paper" value="${resolved.paper}" /><span>PAPER</span></label>
@@ -1072,11 +1094,32 @@ export class TesselatorStudio {
     });
 
     this.gridBodyEl.querySelectorAll<HTMLButtonElement>('[data-pal]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.doc.paletteId = btn.dataset.pal as BenchPaletteId;
+      btn.addEventListener('click', (ev) => {
+        const id = btn.dataset.pal as BenchPaletteId;
+        const spec = getBenchPalette(id);
+        if (ev.shiftKey && spec.isCustom) {
+          void removeCustomBenchPalette(id).then(() => {
+            if (this.doc.paletteId === id) this.doc.paletteId = 'paper-ink';
+            this.renderFormatInspector();
+            this.scheduleRender();
+            showBenchToast('REMOVED CUSTOM BUS PALETTE');
+          });
+          return;
+        }
+        this.doc.paletteId = id;
         this.doc.customColors.enabled = false;
         this.renderFormatInspector();
         this.scheduleRender();
+      });
+    });
+
+    this.gridBodyEl.querySelector('#btn-del-custom-pal')?.addEventListener('click', () => {
+      const id = this.doc.paletteId;
+      void removeCustomBenchPalette(id).then(() => {
+        this.doc.paletteId = 'paper-ink';
+        this.renderFormatInspector();
+        this.scheduleRender();
+        showBenchToast('REMOVED CUSTOM BUS PALETTE');
       });
     });
 
@@ -1115,6 +1158,8 @@ export class TesselatorStudio {
   /* ==================== INSPECTOR: 02 SELECTED CELL ==================== */
 
   private renderCellInspector(): void {
+    this.trayHandle?.destroy();
+    this.trayHandle = null;
     const cell = this.getSelectedCell();
     const badge = this.root.querySelector('#badge-cell-kind');
     if (!cell) {
@@ -1182,7 +1227,17 @@ export class TesselatorStudio {
           </div>
         </div>
         <div class="ctrl-row">
-          <div class="ctrl-label"><span>TYPEFACE</span></div>
+          <div class="ctrl-label">
+            <span>TYPEFACE</span>
+            <span style="display:inline-flex;gap:4px">
+              <button type="button" class="micro-btn" id="btn-font-upload" title="Import .TTF / .OTF / .WOFF2 font into shared BRUTALBENCH store">TTF ↑</button>
+              ${
+                fonts.find((f) => f.family === c.fontFamily)?.isCustom
+                  ? `<button type="button" class="micro-btn" id="btn-font-del" title="Remove active custom font from shared BRUTALBENCH store">×</button>`
+                  : ''
+              }
+            </span>
+          </div>
           <select class="field-select" id="sel-font">
             ${fonts
               .map(
@@ -1396,25 +1451,7 @@ export class TesselatorStudio {
           <button type="button" class="full-btn" id="btn-plate-upload">${c.src ? 'REPLACE IMAGE / SVG ↑' : 'UPLOAD IMAGE / SVG INTO CELL ↑'}</button>
           ${c.src ? `<button type="button" class="seg-btn" id="btn-plate-clear" title="Clear image from cell">CLEAR</button>` : ''}
         </div>
-        <div class="ctrl-row">
-          <div class="ctrl-label"><span>BRUTALBENCH TRANSFER TRAY</span><strong>${this.benchPlates.length}</strong></div>
-          <div class="tray-list">
-            ${
-              this.benchPlates.length === 0
-                ? `<div class="tray-note">No plates on bus yet — drop/paste (Ctrl+V) an image, or push one from <strong>BRICOLEUR</strong> or <strong>MIMEOGRAPHIST</strong>.</div>`
-                : this.benchPlates
-                    .slice(0, 6)
-                    .map(
-                      (a, idx) => `
-                  <div class="tray-row" data-tray-plate="${idx}">
-                    <span style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(a.label)}</span>
-                    <span class="micro-btn">USE</span>
-                  </div>`
-                    )
-                    .join('')
-            }
-          </div>
-        </div>
+        <div class="ctrl-row" id="tessel-bench-tray"></div>
         <div class="inline-pair">
           <div class="seg-row cols-2">
             <button type="button" class="seg-btn${c.fit === 'contain' ? ' active' : ''}" data-pfit="contain">CONTAIN</button>
@@ -1560,7 +1597,21 @@ export class TesselatorStudio {
       });
       this.cellBodyEl.querySelector('#sel-font')?.addEventListener('change', (ev) => {
         c.fontFamily = (ev.target as HTMLSelectElement).value;
+        this.renderCellInspector();
         this.scheduleRender();
+      });
+      this.cellBodyEl.querySelector('#btn-font-upload')?.addEventListener('click', () => {
+        this.fileFontInputEl.click();
+      });
+      this.cellBodyEl.querySelector('#btn-font-del')?.addEventListener('click', () => {
+        const activeCustom = getAllFontEntries().find((f) => f.family === c.fontFamily && f.isCustom);
+        if (!activeCustom) return;
+        void removeBenchFont(activeCustom.id).then(() => {
+          c.fontFamily = CURATED_FONTS[0].family;
+          this.renderCellInspector();
+          this.scheduleRender();
+          showBenchToast(`REMOVED CUSTOM FONT: ${activeCustom.label}`);
+        });
       });
       bindNumSlider(this.cellBodyEl, { id: 'tsize', min: 1.0, max: 16, hardMin: 0.5, hardMax: 40, step: 0.1, decimals: 1 }, (v) => {
         c.sizePct = v;
@@ -1683,6 +1734,9 @@ export class TesselatorStudio {
         .querySelector('#btn-plate-upload')
         ?.addEventListener('click', () => this.fileImgInputEl.click());
       this.cellBodyEl.querySelector('#btn-plate-clear')?.addEventListener('click', () => {
+        if (c.src.startsWith('blob:')) {
+          URL.revokeObjectURL(c.src);
+        }
         c.src = '';
         c.panX = 0;
         c.panY = 0;
@@ -1690,14 +1744,19 @@ export class TesselatorStudio {
         this.renderCellInspector();
         this.scheduleRender(false, 'immediate');
       });
-      this.cellBodyEl.querySelectorAll<HTMLElement>('[data-tray-plate]').forEach((row) => {
-        row.addEventListener('click', () => {
-          const asset = this.benchPlates[Number(row.dataset.trayPlate)];
-          if (asset?.blob) {
-            this.placePlateUrlInSelectedCell(URL.createObjectURL(asset.blob), asset.label);
-          }
+      const trayHost = this.cellBodyEl.querySelector<HTMLElement>('#tessel-bench-tray');
+      if (trayHost) {
+        this.trayHandle = mountBenchTransferTray(trayHost, {
+          currentApp: 'tesselator',
+          limit: 8,
+          filter: (a) => Boolean(a.hasBlob) && !(a.fromApp === 'tesselator' && a.kind === 'cover-preview'),
+          onSelectAsset: (asset) => {
+            if (asset.blob) {
+              this.placePlateUrlInSelectedCell(URL.createObjectURL(asset.blob), asset.label);
+            }
+          },
         });
-      });
+      }
       this.cellBodyEl.querySelectorAll<HTMLButtonElement>('[data-pfit]').forEach((btn) => {
         btn.addEventListener('click', () => {
           c.fit = btn.dataset.pfit as 'contain' | 'cover';
@@ -1888,66 +1947,47 @@ export class TesselatorStudio {
   /* ==================== BRUTALBENCH TWO-WAY HANDOFF ==================== */
 
   private async initBenchHandoff(): Promise<void> {
-    await this.refreshBenchPlates();
-    const hash = parseBenchHashParams(window.location.hash);
-    if (hash.bench) {
-      const incoming = await getBenchAsset(hash.bench);
-      if (incoming?.blob) {
-        this.placePlateUrlInSelectedCell(URL.createObjectURL(incoming.blob), incoming.label);
-      }
-    }
-
-    subscribeBenchEvents((ev) => {
-      if (ev.type !== 'asset-pushed' || !ev.id) return;
-      if (ev.fromApp === 'tesselator') return;
-      void this.refreshBenchPlates();
-      if (ev.toApp && ev.toApp !== 'tesselator') return;
-      if (ev.sessionId && ev.sessionId !== this.sessionId) return;
-
-      void getBenchAsset(ev.id).then((asset) => {
-        if (!asset?.blob) return;
-        const url = URL.createObjectURL(asset.blob);
-        if (asset.kind === 'plate-image') {
-          this.placePlateUrlInSelectedCell(url, asset.label);
+    this.busController = createStudioBusController({
+      appId: 'tesselator',
+      onReceiveAsset: (asset, info) => {
+        if (!asset.blob) return;
+        if (info.via === 'hash' || asset.kind === 'plate-image') {
+          this.placePlateUrlInSelectedCell(URL.createObjectURL(asset.blob), asset.label);
           return;
         }
         showBenchToast(`RECEIVED FROM ${asset.fromApp.toUpperCase()}: ${asset.label}`, {
           tone: 'signal',
           durationMs: 12000,
           actionLabel: 'PLACE IN CELL',
-          onAction: () => this.placePlateUrlInSelectedCell(url, asset.label),
+          onAction: () => {
+            if (asset.blob) {
+              this.placePlateUrlInSelectedCell(URL.createObjectURL(asset.blob), asset.label);
+            }
+          },
         });
-      });
+      },
     });
-  }
-
-  private async refreshBenchPlates(): Promise<void> {
-    const all = await listBenchAssets();
-    this.benchPlates = all.filter(
-      (a) => Boolean(a.blob) && !(a.fromApp === 'tesselator' && a.kind === 'cover-preview')
-    );
-    const sel = this.getSelectedCell();
-    if (sel?.content.kind === 'plate') this.renderCellInspector();
+    await this.busController.init();
   }
 
   private async sendPosterToMimeographist(): Promise<void> {
     try {
       const blob = await renderPosterPreviewBlobForBench(this.doc);
-      const asset = await putBenchAsset({
-        kind: 'cover-preview',
-        fromApp: 'tesselator',
-        toApp: 'mimeographist',
-        sessionId: this.sessionId,
-        label: `TESSELATOR · ${this.doc.skeletonId.toUpperCase()}`,
-        blob,
-        mimeType: 'image/png',
-      });
-      const url = resolveSiblingUrl('mimeographist', {
-        bench: asset.id,
-        session: this.sessionId,
-        from: 'tesselator',
-      });
-      window.open(url, 'brutalbench-mimeo');
+      const dim = getDocDimensions(this.doc);
+      await this.busController.sendToStudio(
+        'mimeographist',
+        {
+          kind: 'cover-preview',
+          label: `TESSELATOR · ${this.doc.skeletonId.toUpperCase()}`,
+          blob,
+          mimeType: 'image/png',
+          width: dim.width,
+          height: dim.height,
+          formatId: this.doc.formatId,
+          paletteId: this.doc.paletteId,
+        },
+        { openTab: true, expectReturn: true }
+      );
       showBenchToast('SENT POSTER TO MIMEOGRAPHIST ↗', { tone: 'signal' });
     } catch {
       showBenchToast('COULD NOT PREPARE POSTER FOR MIMEOGRAPHIST', { tone: 'warn' });
@@ -1959,21 +1999,17 @@ export class TesselatorStudio {
     try {
       const res = await fetch(cell.content.src);
       const blob = await res.blob();
-      const asset = await putBenchAsset({
-        kind: 'plate-image',
-        fromApp: 'tesselator',
-        toApp: 'mimeographist',
-        sessionId: this.sessionId,
-        label: cell.content.label || 'TESSELATOR PLATE',
-        blob,
-        mimeType: blob.type || 'image/png',
-      });
-      const url = resolveSiblingUrl('mimeographist', {
-        bench: asset.id,
-        session: this.sessionId,
-        from: 'tesselator',
-      });
-      window.open(url, 'brutalbench-mimeo');
+      await this.busController.sendToStudio(
+        'mimeographist',
+        {
+          kind: 'plate-image',
+          label: cell.content.label || 'TESSELATOR PLATE',
+          blob,
+          mimeType: blob.type || 'image/png',
+          paletteId: this.doc.paletteId,
+        },
+        { openTab: true, expectReturn: true }
+      );
       showBenchToast('SENT PLATE TO MIMEOGRAPHIST DENSITY ENGINE ↗', { tone: 'signal' });
     } catch {
       showBenchToast('COULD NOT SEND PLATE TO MIMEOGRAPHIST', { tone: 'warn' });
