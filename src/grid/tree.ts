@@ -51,6 +51,11 @@ export function createSplitNode(
   };
 }
 
+/** The gutter computeLayout actually uses (clamped). */
+export function effectiveGutter(gutter: number): number {
+  return Math.max(0, Math.min(36, gutter));
+}
+
 export function clampRatio(r: number): number {
   return Math.max(0.06, Math.min(0.94, r));
 }
@@ -76,7 +81,7 @@ export function computeLayout(
 
   const cells: ComputedCell[] = [];
   const dividers: ComputedDivider[] = [];
-  const g = Math.max(0, Math.min(36, gutter));
+  const g = effectiveGutter(gutter);
 
   const walk = (node: GridNode, rect: Rect) => {
     if (node.kind === 'cell') {

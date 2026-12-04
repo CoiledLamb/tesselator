@@ -61,6 +61,14 @@ import {
   inlineDocumentPlates,
   renderPosterPreviewBlobForBench,
 } from '../render/exporter';
+import {
+  computeLayoutGrid,
+  DEFAULT_LAYOUT_GRID,
+  getLayoutGrid,
+  ratioForDividerPos,
+  snapToNearest,
+  snapTreeToGrid,
+} from '../grid/layoutGrid';
 import { buildTesselSvg, getDocDimensions, resolveTesselColors } from '../render/renderer';
 import type {
   CellFrameStyle,
@@ -244,6 +252,9 @@ export class TesselatorStudio {
   private drafts = new Map<SkeletonId, SavedDraft>();
   private factoryFingerprints = new Map<SkeletonId, string>();
   private viewport!: ViewportController;
+  /** Layout grid overlay pinned on with G; it also shows while a divider is dragged. */
+  private showGridOverlay = false;
+  private draggingDivider = false;
   private posterSendToMenu: BenchSendToMenuElement | null = null;
   private plateSendToMenu: BenchSendToMenuElement | null = null;
 
@@ -351,7 +362,9 @@ export class TesselatorStudio {
                 <button class="tool-btn" id="btn-split-v" title="Split selected cell vertically (V)">SPLIT V<span class="kbd-hint"> [V]</span></button>
                 <button class="tool-btn" id="btn-swap-cell" title="Swap selected cell with its sibling (S)">SWAP<span class="kbd-hint"> [S]</span></button>
                 <button class="tool-btn" id="btn-del-cell" title="Remove selected cell & expand sibling (Del)">DEL</button>
-                <button class="tool-btn" id="btn-shuffle" title="Randomize BSP grid partitioning (R)">SHUFFLE<span class="kbd-hint"> [R]</span></button>
+                <button class="tool-btn" id="btn-shuffle" title="Re-partition the grid and keep every cell's content (R)">SHUFFLE<span class="kbd-hint"> [R]</span></button>
+                <button class="tool-btn" id="btn-remix" title="Restyle cells: primitives, backdrops, type treatments and fills (Shift+R)">REMIX</button>
+                <button class="tool-btn" id="btn-grid" title="Show the layout grid (G)">GRID<span class="kbd-hint"> [G]</span></button>
                 <button class="tool-btn" id="btn-reset-skel" title="Reset active template back to factory default" disabled>↺ RESET</button>
                 <button class="tool-btn" id="btn-load-json" title="Load .tesselator.json project">LOAD ↑</button>
               </div>
@@ -506,6 +519,8 @@ export class TesselatorStudio {
     this.q('#btn-swap-cell').addEventListener('click', () => this.swapSelectedParent());
     this.q('#btn-del-cell').addEventListener('click', () => this.deleteSelectedCell());
     this.q('#btn-shuffle').addEventListener('click', () => this.shuffleBspGrid());
+    this.q('#btn-remix').addEventListener('click', () => this.remixCellStyles());
+    this.q('#btn-grid').addEventListener('click', () => this.toggleGridOverlay());
     this.resetBtnEl.addEventListener('click', () => this.resetCurrentSkeleton());
     this.posterSendToMenu = createBenchSendToMenu({
       currentApp: 'tesselator',
@@ -661,7 +676,14 @@ export class TesselatorStudio {
       { id: 'tessel.grid.split-v', label: 'SPLIT CELL VERTICALLY', group: 'GRID', kbd: 'v', run: () => this.splitSelected('v') },
       { id: 'tessel.grid.swap', label: 'SWAP CELL WITH SIBLING', group: 'GRID', kbd: 's', run: () => this.swapSelectedParent() },
       { id: 'tessel.grid.delete', label: 'DELETE CELL', group: 'GRID', kbd: 'delete,backspace', aliases: ['remove', 'merge'], run: () => this.deleteSelectedCell() },
-      { id: 'tessel.grid.shuffle', label: 'SHUFFLE GRID', group: 'GRID', kbd: 'r', aliases: ['randomize', 'reseed', 'bsp'], run: () => this.shuffleBspGrid() },
+      { id: 'tessel.grid.shuffle', label: 'SHUFFLE GRID (KEEP CONTENT)', group: 'GRID', kbd: 'r', aliases: ['randomize', 'reseed', 'bsp', 'layout'], run: () => this.shuffleBspGrid() },
+      { id: 'tessel.grid.remix', label: 'REMIX CELL STYLES', group: 'GRID', kbd: 'shift+r', aliases: ['randomize', 'restyle', 'primitives'], run: () => this.remixCellStyles() },
+      { id: 'tessel.grid.overlay', label: 'SHOW / HIDE LAYOUT GRID', group: 'GRID', kbd: 'g', aliases: ['columns', 'guides', 'modular'], run: () => this.toggleGridOverlay() },
+      { id: 'tessel.grid.snap', label: 'TOGGLE SNAP TO GRID', group: 'GRID', aliases: ['columns', 'magnet', 'align'], run: () => {
+        this.setLayoutGrid({ snap: !getLayoutGrid(this.doc).snap });
+        this.renderFormatInspector();
+        showBenchToast(getLayoutGrid(this.doc).snap ? 'SNAP TO GRID ON' : 'SNAP TO GRID OFF');
+      } },
       { id: 'tessel.grid.crops', label: 'TOGGLE PRINT CROP MARKS', group: 'GRID', aliases: ['crops', 'bleed'], run: () => this.toggleCropMarks() },
       { id: 'tessel.color.invert', label: 'INVERT PAPER / INK', group: 'COLOR', aliases: ['invert', 'negative'], run: () => this.toggleInvertPalette() },
       { id: 'tessel.edit.undo', label: 'UNDO', group: 'EDIT', kbd: 'mod+z', run: () => this.undo() },
@@ -801,18 +823,29 @@ export class TesselatorStudio {
     this.applyHistoryAt(this.historyIndex + 1);
   }
 
+  /** SHUFFLE: new partition, same cells and content. Lands on the layout grid when snap is on. */
   private shuffleBspGrid(): void {
     const dim = getDocDimensions(this.doc);
     const showRules = this.doc.ruleWidth > 0.05;
-    const partitioned = randomizeBspPartition(
+    let root = randomizeBspPartition(
       this.doc.root,
       dim.width - this.doc.outerMargin * 2,
       dim.height - this.doc.outerMargin * 2,
       Math.random,
       showRules
     );
+    if (getLayoutGrid(this.doc).snap) root = snapTreeToGrid(root, this.doc);
+    this.doc.root = root;
+    this.renderCellInspector();
+    this.commitHistory(true);
+    this.scheduleRender(false, false);
+  }
+
+  /** REMIX: keep the grid and all text / images, re-roll primitives, backdrops and type treatments. */
+  private remixCellStyles(): void {
+    const dim = getDocDimensions(this.doc);
     this.doc.root = randomizeCellContents(
-      partitioned,
+      this.doc.root,
       dim.width,
       dim.height,
       this.doc.outerMargin,
@@ -822,6 +855,19 @@ export class TesselatorStudio {
     this.renderCellInspector();
     this.commitHistory(true);
     this.scheduleRender(false, false);
+  }
+
+  private toggleGridOverlay(): void {
+    this.showGridOverlay = !this.showGridOverlay;
+    this.q('#btn-grid').classList.toggle('active', this.showGridOverlay);
+    this.gridBodyEl.querySelector('#btn-grid-show')?.classList.toggle('active', this.showGridOverlay);
+    this.renderInteractiveOverlay();
+  }
+
+  private setLayoutGrid(patch: Partial<typeof DEFAULT_LAYOUT_GRID>): void {
+    this.doc.layoutGrid = { ...getLayoutGrid(this.doc), ...patch };
+    this.renderInteractiveOverlay();
+    this.scheduleRender();
   }
 
   private isDraftModified(id: SkeletonId, doc: TesselDocument): boolean {
@@ -1072,6 +1118,7 @@ export class TesselatorStudio {
     `;
 
     // 02 COLOR & GRID
+    const layoutGrid = getLayoutGrid(this.doc);
     const activePalSpec = getBenchPalette(this.doc.paletteId);
     this.gridBodyEl.innerHTML = `
       <div class="palette-grid">
@@ -1108,6 +1155,15 @@ export class TesselatorStudio {
         <div class="ctrl-row" style="justify-content:flex-end">
           <button type="button" class="seg-btn${this.doc.outerFrame ? ' active' : ''}" id="btn-outer-frame">OUTER BOX</button>
         </div>
+      </div>
+
+      <div class="inline-pair">
+        ${renderNumSlider({ id: 'gcols', label: 'COLUMNS', value: layoutGrid.columns, min: 0, max: 12, hardMin: 0, hardMax: 24, step: 1 })}
+        ${renderNumSlider({ id: 'grows', label: 'ROWS', value: layoutGrid.rows, min: 0, max: 16, hardMin: 0, hardMax: 32, step: 1 })}
+      </div>
+      <div class="seg-row cols-2">
+        <button type="button" class="seg-btn${layoutGrid.snap ? ' active' : ''}" id="btn-grid-snap" title="Dividers and SHUFFLE land on column / row lines. Hold Alt while dragging to place freely.">SNAP TO GRID</button>
+        <button type="button" class="seg-btn${this.showGridOverlay ? ' active' : ''}" id="btn-grid-show" title="Show the layout grid on the stage (G). Never exported.">SHOW GRID</button>
       </div>
     `;
 
@@ -1196,6 +1252,20 @@ export class TesselatorStudio {
     bindNumSlider(this.gridBodyEl, { id: 'rule', min: 0, max: 4, hardMin: 0, hardMax: 16, step: 0.1, decimals: 1 }, (v) => {
       this.doc.ruleWidth = v;
       this.scheduleRender();
+    });
+    bindNumSlider(this.gridBodyEl, { id: 'gcols', min: 0, max: 12, hardMin: 0, hardMax: 24, step: 1 }, (v) => {
+      this.setLayoutGrid({ columns: Math.round(v) });
+    });
+    bindNumSlider(this.gridBodyEl, { id: 'grows', min: 0, max: 16, hardMin: 0, hardMax: 32, step: 1 }, (v) => {
+      this.setLayoutGrid({ rows: Math.round(v) });
+    });
+    this.gridBodyEl.querySelector('#btn-grid-snap')?.addEventListener('click', () => {
+      this.setLayoutGrid({ snap: !getLayoutGrid(this.doc).snap });
+      this.renderFormatInspector();
+    });
+    this.gridBodyEl.querySelector('#btn-grid-show')?.addEventListener('click', () => {
+      this.toggleGridOverlay();
+      this.renderFormatInspector();
     });
     this.gridBodyEl.querySelector('#btn-outer-frame')?.addEventListener('click', () => {
       this.doc.outerFrame = !this.doc.outerFrame;
@@ -1860,6 +1930,7 @@ export class TesselatorStudio {
 
   private renderInteractiveOverlay(): void {
     this.artboardOverlayEl.innerHTML = '';
+    this.renderGridOverlay();
 
     // Cell hitboxes
     for (let i = 0; i < this.lastCells.length; i++) {
@@ -1929,22 +2000,37 @@ export class TesselatorStudio {
         ev.stopPropagation();
         ev.preventDefault();
         bar.classList.add('dragging');
-        const startRatio = d.ratio;
         const startClient = d.axis === 'v' ? ev.clientX : ev.clientY;
-        const span = Math.max(20, (d.axis === 'v' ? d.parentRect.w : d.parentRect.h) - this.doc.gutter);
+        const startPos = d.axis === 'v' ? d.x1 : d.y1;
+        const grid = getLayoutGrid(this.doc);
+        const geo = computeLayoutGrid(this.doc);
+        const gutter = geo.gutter;
+        const targets = d.axis === 'v' ? geo.xs : geo.ys;
         let moved = false;
+        this.draggingDivider = grid.snap && targets.length > 0;
+        if (this.draggingDivider) this.renderInteractiveOverlay();
 
         const onMove = (me: PointerEvent) => {
           const zoom = this.viewport.getState().zoom || 1;
           const delta = ((d.axis === 'v' ? me.clientX : me.clientY) - startClient) / zoom;
           if (Math.abs(delta) > 1) moved = true;
-          const nextRatio = startRatio + delta / span;
-          this.doc.root = updateSplitRatio(this.doc.root, d.splitId, nextRatio);
+          let pos = startPos + delta;
+          // Snap within ~10 screen px; Alt places freely
+          if (grid.snap && !me.altKey) pos = snapToNearest(pos, targets, 10 / zoom) ?? pos;
+          this.doc.root = updateSplitRatio(
+            this.doc.root,
+            d.splitId,
+            ratioForDividerPos(d.axis, d.parentRect, gutter, pos)
+          );
           this.scheduleRender(false, false);
         };
 
         const onUp = () => {
           bar.classList.remove('dragging');
+          if (this.draggingDivider) {
+            this.draggingDivider = false;
+            this.renderInteractiveOverlay();
+          }
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
           if (moved) this.commitHistory(true);
@@ -1956,6 +2042,27 @@ export class TesselatorStudio {
 
       this.artboardOverlayEl.appendChild(bar);
     }
+  }
+
+  /** Column / row bands on the stage only (never in exports). */
+  private renderGridOverlay(): void {
+    if (!this.showGridOverlay && !this.draggingDivider) return;
+    const geo = computeLayoutGrid(this.doc);
+    const layer = document.createElement('div');
+    layer.className = 'layout-grid-overlay';
+    for (const [band, cls] of [
+      ...geo.columnBands.map((b) => [b, 'col'] as const),
+      ...geo.rowBands.map((b) => [b, 'row'] as const),
+    ]) {
+      const el = document.createElement('div');
+      el.className = `layout-grid-band ${cls}`;
+      el.style.left = `${band.x}px`;
+      el.style.top = `${band.y}px`;
+      el.style.width = `${band.w}px`;
+      el.style.height = `${band.h}px`;
+      layer.appendChild(el);
+    }
+    this.artboardOverlayEl.appendChild(layer);
   }
 
   /* ==================== BRUTALBENCH TWO-WAY HANDOFF ==================== */

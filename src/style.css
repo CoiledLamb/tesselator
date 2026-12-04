@@ -348,6 +348,29 @@
   display: block;
 }
 
+/* Layout grid: stage-only guide, drawn under the cell hitboxes */
+.layout-grid-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.layout-grid-band {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.layout-grid-band.col {
+  background: rgba(214, 64, 96, 0.08);
+  border-left: calc(1px / var(--view-zoom, 1)) solid rgba(214, 64, 96, 0.45);
+  border-right: calc(1px / var(--view-zoom, 1)) solid rgba(214, 64, 96, 0.45);
+}
+
+.layout-grid-band.row {
+  border-top: calc(1px / var(--view-zoom, 1)) dashed rgba(53, 120, 214, 0.55);
+  border-bottom: calc(1px / var(--view-zoom, 1)) dashed rgba(53, 120, 214, 0.55);
+}
+
 .divider-handle {
   position: absolute;
   z-index: 6;
