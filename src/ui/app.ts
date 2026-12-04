@@ -115,6 +115,8 @@ function renderNumSlider(cfg: NumSliderConfig): string {
   const clampedRange = Math.max(cfg.min, Math.min(cfg.max, cfg.value));
   const unitHtml = cfg.unit ? `<span class="ctrl-unit">${escapeHtml(cfg.unit)}</span>` : '';
   const dis = cfg.disabled ? ' disabled' : '';
+  // Both the slider and its number box are named after the visible label for screen readers
+  const aria = escapeAttr(cfg.label);
   return `
     <div class="ctrl-row${cfg.disabled ? ' is-disabled' : ''}">
       <div class="ctrl-label">
@@ -124,6 +126,7 @@ function renderNumSlider(cfg: NumSliderConfig): string {
             type="number"
             class="ctrl-num"
             id="num-${cfg.id}"
+            aria-label="${aria}"
             min="${cfg.hardMin ?? cfg.min}"
             max="${cfg.hardMax ?? cfg.max}"
             step="${cfg.step}"
@@ -134,6 +137,7 @@ function renderNumSlider(cfg: NumSliderConfig): string {
       <input
         type="range"
         id="rng-${cfg.id}"
+        aria-label="${aria}"
         min="${cfg.min}"
         max="${cfg.max}"
         step="${cfg.step}"
@@ -434,9 +438,9 @@ export class TesselatorStudio {
           </aside>
         </main>
 
-        <input type="file" id="file-img" accept="image/*,.svg" style="display:none" />
-        <input type="file" id="file-font" accept=".ttf,.otf,.woff,.woff2" multiple style="display:none" />
-        <input type="file" id="file-json" accept=".json,application/json" style="display:none" />
+        <input type="file" id="file-img" aria-label="Place image in cell" accept="image/*,.svg" style="display:none" />
+        <input type="file" id="file-font" aria-label="Import font file" accept=".ttf,.otf,.woff,.woff2" multiple style="display:none" />
+        <input type="file" id="file-json" aria-label="Load project file" accept=".json,application/json" style="display:none" />
       </div>
     `;
 
@@ -1147,12 +1151,12 @@ export class TesselatorStudio {
         <button type="button" class="seg-btn${this.doc.formatId === 'custom' ? ' active' : ''}" id="btn-fmt-custom">CUSTOM</button>
         <label class="ctrl-num-wrap" title="Custom width (px)">
           <span class="ctrl-unit">W</span>
-          <input type="number" class="ctrl-num" id="num-cw" min="240" max="4000" step="10" value="${dim.width}" />
+          <input type="number" class="ctrl-num" id="num-cw" aria-label="Custom width (px)" min="240" max="4000" step="10" value="${dim.width}" />
         </label>
         <span class="ctrl-unit">×</span>
         <label class="ctrl-num-wrap" title="Custom height (px)">
           <span class="ctrl-unit">H</span>
-          <input type="number" class="ctrl-num" id="num-ch" min="240" max="4000" step="10" value="${dim.height}" />
+          <input type="number" class="ctrl-num" id="num-ch" aria-label="Custom height (px)" min="240" max="4000" step="10" value="${dim.height}" />
         </label>
         <span class="ctrl-unit">px</span>
       </div>
@@ -1294,7 +1298,7 @@ export class TesselatorStudio {
       const showValign = c.mode !== 'vertical' && c.mode !== 'rotated-90';
 
       modeBody = `
-        <textarea class="field-textarea" id="txt-val" placeholder="Type text...">${escapeHtml(c.text)}</textarea>
+        <textarea class="field-textarea" id="txt-val" aria-label="Cell text" placeholder="Type text...">${escapeHtml(c.text)}</textarea>
         <div class="ctrl-row">
           <div class="ctrl-label"><span>FLOW MODE</span></div>
           <div class="seg-row">
@@ -1327,7 +1331,7 @@ export class TesselatorStudio {
               }
             </span>
           </div>
-          <select class="field-select" id="sel-font">
+          <select class="field-select" id="sel-font" aria-label="Typeface">
             ${fonts
               .map(
                 (f) =>
@@ -1391,7 +1395,7 @@ export class TesselatorStudio {
         </div>
         <div class="ctrl-row">
           <div class="ctrl-label"><span>INLINE GLYPH</span></div>
-          <select class="field-select" id="sel-glyph">
+          <select class="field-select" id="sel-glyph" aria-label="Inline glyph">
             ${(
               [
                 ['none', 'NONE'],
@@ -1495,7 +1499,7 @@ export class TesselatorStudio {
           c.primitiveId === 'x-cross'
             ? `<div class="ctrl-row">
                 <div class="ctrl-label"><span>EMBEDDED COLOPHON</span></div>
-                <textarea class="field-textarea" id="txt-pcaption" placeholder="Optional caption...">${escapeHtml(c.caption ?? '')}</textarea>
+                <textarea class="field-textarea" id="txt-pcaption" aria-label="Embedded colophon" placeholder="Optional caption...">${escapeHtml(c.caption ?? '')}</textarea>
               </div>`
             : ''
         }
@@ -1542,7 +1546,7 @@ export class TesselatorStudio {
         </div>
         <div class="ctrl-row">
           <div class="ctrl-label"><span>CORNER BADGE (E.G. N1)</span></div>
-          <input class="field-input" id="inp-cbadge" type="text" placeholder="Optional corner stamp..." value="${escapeAttr(c.cornerBadge)}" />
+          <input class="field-input" id="inp-cbadge" aria-label="Corner badge" type="text" placeholder="Optional corner stamp..." value="${escapeAttr(c.cornerBadge)}" />
         </div>
         <div class="ctrl-row">
           <div class="ctrl-label"><span>SEND PLATE</span></div>
