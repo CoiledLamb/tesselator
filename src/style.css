@@ -1,5 +1,6 @@
 @import 'brutalbench/tokens.css';
 @import 'brutalbench/shell.css';
+@import 'brutalbench/fonts.css';
 
 .studio {
   display: grid;
@@ -173,6 +174,8 @@
 .stage-column {
   display: grid;
   grid-template-rows: 38px 1fr 34px;
+  /* minmax(0, …) so a wide toolbar can never push the stage under the inspector */
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
 }
@@ -194,6 +197,26 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+/* Narrow windows: the left tools scroll sideways; the right group (SEND TO menu) never clips */
+.stage-toolbar-left {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.stage-toolbar-left::-webkit-scrollbar {
+  display: none;
+}
+
+.stage-toolbar-right {
+  flex-shrink: 0;
+}
+
+@media (max-width: 1360px) {
+  .kbd-hint {
+    display: none;
+  }
 }
 
 .tool-btn {
@@ -242,6 +265,10 @@
   pointer-events: none;
 }
 
+.stage-toolbar .bench-sendto-menu {
+  z-index: 40;
+}
+
 .viewport {
   position: relative;
   overflow: hidden;
@@ -256,6 +283,8 @@
 
 .artboard-surface {
   position: relative;
+  /* never let the flex stage squash the poster; the viewport transform handles fit */
+  flex-shrink: 0;
   transform-origin: center center;
   box-shadow: var(--frame-shadow);
   background: var(--bg-app);
@@ -294,7 +323,8 @@
 }
 
 .cell-hit.selected {
-  border: 2px solid var(--accent-signal);
+  /* --view-zoom is set from the viewport so outline + tag stay crisp at any zoom */
+  border: calc(2px / var(--view-zoom, 1)) solid var(--accent-signal);
   background: rgba(53, 168, 161, 0.06);
 }
 
@@ -302,10 +332,11 @@
   position: absolute;
   top: 0;
   left: 0;
-  padding: 2px 5px;
+  padding: calc(2px / var(--view-zoom, 1)) calc(5px / var(--view-zoom, 1));
   background: var(--accent-signal);
   color: var(--cta-fg);
-  font-size: 9px;
+  font-size: calc(9px / var(--view-zoom, 1));
+  white-space: nowrap;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -315,6 +346,29 @@
 
 .cell-hit.selected .cell-tag {
   display: block;
+}
+
+/* Layout grid: stage-only guide, drawn under the cell hitboxes */
+.layout-grid-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.layout-grid-band {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.layout-grid-band.col {
+  background: rgba(214, 64, 96, 0.08);
+  border-left: calc(1px / var(--view-zoom, 1)) solid rgba(214, 64, 96, 0.45);
+  border-right: calc(1px / var(--view-zoom, 1)) solid rgba(214, 64, 96, 0.45);
+}
+
+.layout-grid-band.row {
+  border-top: calc(1px / var(--view-zoom, 1)) dashed rgba(53, 120, 214, 0.55);
+  border-bottom: calc(1px / var(--view-zoom, 1)) dashed rgba(53, 120, 214, 0.55);
 }
 
 .divider-handle {
@@ -408,6 +462,8 @@
 
 /* ==================== RIGHT INSPECTOR ==================== */
 .inspector {
+  position: relative;
+  z-index: 2;
   background: var(--bg-panel);
   border-left: 1px solid var(--border-hard);
   overflow-y: auto;
@@ -538,6 +594,23 @@
   border-color: var(--accent-signal);
   background: var(--bg-elevated);
   color: var(--ink-primary);
+}
+
+/* Inspector contract: a control that doesn't apply is disabled, never hidden */
+.seg-btn:disabled,
+.full-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.ctrl-row.is-disabled .ctrl-label,
+.ctrl-row.is-disabled input {
+  opacity: 0.4;
+}
+
+.ctrl-row.is-disabled input {
+  pointer-events: none;
 }
 
 .palette-grid {
@@ -769,6 +842,16 @@ input[type='range'] {
   cursor: pointer;
 }
 
+.bench-sendto-wrap.is-block {
+  display: flex;
+  width: 100%;
+}
+
+.bench-sendto-wrap.is-block .bench-sendto-menu {
+  left: 0;
+  right: 0;
+}
+
 .full-btn:hover {
   background: var(--cta-bg);
   border-color: var(--cta-bg);
@@ -805,4 +888,43 @@ input[type='range'] {
   padding: 7px 8px;
   border: 1px dashed var(--border-hard);
   background: var(--bg-app);
+}
+
+/* ==================== PHONE / NARROW TABLET ==================== */
+/* Stage on top, inspector scrolls underneath. Editing is still best on a desktop. */
+@media (max-width: 760px) {
+  .studio {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .topbar {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .export-actions {
+    grid-column: 1 / -1;
+    height: 40px;
+    border-left: none;
+    border-top: 1px solid var(--border-hard);
+  }
+
+  .export-actions .btn {
+    flex: 1;
+  }
+
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(360px, 58svh) auto;
+    overflow-y: auto;
+  }
+
+  .inspector {
+    overflow: visible;
+    border-left: none;
+    border-top: 1px solid var(--border-hard);
+  }
+
+  .hud-bar > div:last-child {
+    display: none;
+  }
 }

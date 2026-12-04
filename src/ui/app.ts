@@ -1,7 +1,12 @@
 import {
+  type ReservedStudioWindow,
   type StudioBusController,
+  cancelReservedStudioWindow,
   createStudioBusController,
+  reserveStudioWindow,
 } from 'brutalbench/bus';
+import { getAcceptingBenchApps, type BenchAppId, type BenchAssetKind } from 'brutalbench/apps';
+import { BENCH_GENERATOR_KBD, type BenchCommand } from 'brutalbench/commands';
 import { BENCH_FORMATS, type BenchFormatId } from 'brutalbench/formats';
 import { copyTextToClipboard, downloadTextFile } from 'brutalbench/io';
 import { getBenchBrandLockup } from 'brutalbench/mascots';
@@ -12,11 +17,16 @@ import {
   removeCustomBenchPalette,
   subscribeBenchPalettes,
 } from 'brutalbench/palettes';
-import { bindStudioShortcuts, isEditableTarget } from 'brutalbench/shortcuts';
+import { installBenchCommands } from 'brutalbench/palette';
 import { mountBrandSwitcher } from 'brutalbench/switcher';
 import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
 import { attachDropzoneScrim, showBenchToast } from 'brutalbench/toast';
-import { type BenchTransferTrayHandle, mountBenchTransferTray } from 'brutalbench/tray';
+import {
+  type BenchSendToMenuElement,
+  type BenchTransferTrayHandle,
+  createBenchSendToMenu,
+  mountBenchTransferTray,
+} from 'brutalbench/tray';
 import { createViewportController, type ViewportController } from 'brutalbench/viewport';
 import {
   CURATED_FONTS,
@@ -51,6 +61,14 @@ import {
   inlineDocumentPlates,
   renderPosterPreviewBlobForBench,
 } from '../render/exporter';
+import {
+  computeLayoutGrid,
+  DEFAULT_LAYOUT_GRID,
+  getLayoutGrid,
+  ratioForDividerPos,
+  snapToNearest,
+  snapTreeToGrid,
+} from '../grid/layoutGrid';
 import { buildTesselSvg, getDocDimensions, resolveTesselColors } from '../render/renderer';
 import type {
   CellFrameStyle,
@@ -88,6 +106,8 @@ interface NumSliderConfig {
   hardMax?: number;
   decimals?: number;
   unit?: string;
+  /** Rendered but inert: keeps the inspector layout stable when a control doesn't apply. */
+  disabled?: boolean;
 }
 
 function formatNum(v: number, decimals: number): string {
@@ -98,8 +118,9 @@ function renderNumSlider(cfg: NumSliderConfig): string {
   const dec = cfg.decimals ?? 0;
   const clampedRange = Math.max(cfg.min, Math.min(cfg.max, cfg.value));
   const unitHtml = cfg.unit ? `<span class="ctrl-unit">${escapeHtml(cfg.unit)}</span>` : '';
+  const dis = cfg.disabled ? ' disabled' : '';
   return `
-    <div class="ctrl-row">
+    <div class="ctrl-row${cfg.disabled ? ' is-disabled' : ''}">
       <div class="ctrl-label">
         <span>${escapeHtml(cfg.label)}</span>
         <label class="ctrl-num-wrap" title="Click to type an exact value">
@@ -110,7 +131,7 @@ function renderNumSlider(cfg: NumSliderConfig): string {
             min="${cfg.hardMin ?? cfg.min}"
             max="${cfg.hardMax ?? cfg.max}"
             step="${cfg.step}"
-            value="${formatNum(cfg.value, dec)}"
+            value="${formatNum(cfg.value, dec)}"${dis}
           />${unitHtml}
         </label>
       </div>
@@ -120,7 +141,7 @@ function renderNumSlider(cfg: NumSliderConfig): string {
         min="${cfg.min}"
         max="${cfg.max}"
         step="${cfg.step}"
-        value="${clampedRange}"
+        value="${clampedRange}"${dis}
       />
     </div>`;
 }
@@ -231,6 +252,11 @@ export class TesselatorStudio {
   private drafts = new Map<SkeletonId, SavedDraft>();
   private factoryFingerprints = new Map<SkeletonId, string>();
   private viewport!: ViewportController;
+  /** Layout grid overlay pinned on with G; it also shows while a divider is dragged. */
+  private showGridOverlay = false;
+  private draggingDivider = false;
+  private posterSendToMenu: BenchSendToMenuElement | null = null;
+  private plateSendToMenu: BenchSendToMenuElement | null = null;
 
   // Cached DOM nodes
   private stageEl!: HTMLElement;
@@ -332,17 +358,18 @@ export class TesselatorStudio {
               <div class="stage-toolbar-left">
                 <button class="tool-btn" id="btn-undo" title="Undo (Ctrl+Z)" disabled>↶</button>
                 <button class="tool-btn" id="btn-redo" title="Redo (Ctrl+Shift+Z)" disabled>↷</button>
-                <button class="tool-btn" id="btn-split-h" title="Split selected cell horizontally (H)">SPLIT H [H]</button>
-                <button class="tool-btn" id="btn-split-v" title="Split selected cell vertically (V)">SPLIT V [V]</button>
-                <button class="tool-btn" id="btn-swap-cell" title="Swap selected cell with its sibling (S)">SWAP [S]</button>
+                <button class="tool-btn" id="btn-split-h" title="Split selected cell horizontally (H)">SPLIT H<span class="kbd-hint"> [H]</span></button>
+                <button class="tool-btn" id="btn-split-v" title="Split selected cell vertically (V)">SPLIT V<span class="kbd-hint"> [V]</span></button>
+                <button class="tool-btn" id="btn-swap-cell" title="Swap selected cell with its sibling (S)">SWAP<span class="kbd-hint"> [S]</span></button>
                 <button class="tool-btn" id="btn-del-cell" title="Remove selected cell & expand sibling (Del)">DEL</button>
-                <button class="tool-btn" id="btn-shuffle" title="Randomize BSP grid partitioning (R)">SHUFFLE [R]</button>
+                <button class="tool-btn" id="btn-shuffle" title="Re-partition the grid and keep every cell's content (R)">SHUFFLE<span class="kbd-hint"> [R]</span></button>
+                <button class="tool-btn" id="btn-remix" title="Restyle cells: primitives, backdrops, type treatments and fills (Shift+R)">REMIX</button>
+                <button class="tool-btn" id="btn-grid" title="Show the layout grid (G)">GRID<span class="kbd-hint"> [G]</span></button>
                 <button class="tool-btn" id="btn-reset-skel" title="Reset active template back to factory default" disabled>↺ RESET</button>
                 <button class="tool-btn" id="btn-load-json" title="Load .tesselator.json project">LOAD ↑</button>
               </div>
               <div class="stage-toolbar-right">
-                <button class="tool-btn" id="btn-crop-marks" title="Toggle print crop marks">CROPS</button>
-                <button class="tool-btn signal" id="btn-finish-mimeo" title="Send composed poster to MIMEOGRAPHIST for analog print wear">FINISH IN MIMEO ↗</button>
+                <div id="poster-sendto-slot"></div>
                 <button class="tool-btn" id="btn-theme" title="Toggle Darkroom / Paper Light UI">◐ LIGHT</button>
               </div>
             </div>
@@ -401,7 +428,6 @@ export class TesselatorStudio {
                   <span class="section-badge" id="badge-cell-kind"></span>
                 </div>
                 <div class="head-actions">
-                  <button class="micro-btn" id="btn-upload-font" title="Upload .ttf / .otf / .woff2 font pack">+ FONT ↑</button>
                   <span class="section-chev">▾</span>
                 </div>
               </div>
@@ -444,6 +470,7 @@ export class TesselatorStudio {
       getDocSize: () => getDocDimensions(this.doc),
       onChange: (st) => {
         this.zoomReadoutEl.textContent = `${Math.round(st.zoom * 100)}%`;
+        this.artboardSurfaceEl.style.setProperty('--view-zoom', String(st.zoom || 1));
       },
       canStartPan: (ev) => {
         const t = ev.target as HTMLElement | null;
@@ -492,15 +519,18 @@ export class TesselatorStudio {
     this.q('#btn-swap-cell').addEventListener('click', () => this.swapSelectedParent());
     this.q('#btn-del-cell').addEventListener('click', () => this.deleteSelectedCell());
     this.q('#btn-shuffle').addEventListener('click', () => this.shuffleBspGrid());
+    this.q('#btn-remix').addEventListener('click', () => this.remixCellStyles());
+    this.q('#btn-grid').addEventListener('click', () => this.toggleGridOverlay());
     this.resetBtnEl.addEventListener('click', () => this.resetCurrentSkeleton());
-    this.q('#btn-crop-marks').addEventListener('click', () => {
-      this.doc.showCropMarks = !this.doc.showCropMarks;
-      this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
-      this.scheduleRender();
+    this.posterSendToMenu = createBenchSendToMenu({
+      currentApp: 'tesselator',
+      kind: 'cover-preview',
+      label: 'SEND TO ▾',
+      buttonClassName: 'tool-btn signal',
+      onSelectTarget: (target) => this.sendPosterToStudio(target),
     });
-    this.q('#btn-finish-mimeo').addEventListener('click', () => {
-      void this.sendPosterToMimeographist();
-    });
+    this.posterSendToMenu.title = 'Send the composed poster to a sibling studio';
+    this.q('#poster-sendto-slot').replaceWith(this.posterSendToMenu);
     this.themeBtnEl.addEventListener('click', () => {
       this.theme = setBenchTheme(this.theme === 'dark' ? 'light' : 'dark', true);
       this.syncThemeButton();
@@ -522,50 +552,18 @@ export class TesselatorStudio {
       });
     });
 
-    this.q('#btn-invert-pal').addEventListener('click', () => {
-      this.doc.invertPalette = !this.doc.invertPalette;
-      this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
-      this.scheduleRender();
-    });
+    this.q('#btn-invert-pal').addEventListener('click', () => this.toggleInvertPalette());
 
     // Exports & JSON (self-contained with inlined plate data URIs)
-    this.q('#btn-copy-svg').addEventListener('click', async () => {
-      const { svg } = await buildSelfContainedSvg(this.doc, {
-        embedCustomFonts: this.embedFontsInSvg,
-        usePhysicalUnits: true,
-      });
-      const ok = await copyTextToClipboard(svg);
-      showBenchToast(ok ? 'COPIED SELF-CONTAINED SVG TO CLIPBOARD' : 'COPY FAILED');
-    });
-    this.q('#btn-dl-svg').addEventListener('click', async () => {
-      await exportTesselSvg(this.doc, {
-        embedCustomFonts: this.embedFontsInSvg,
-        usePhysicalUnits: true,
-      });
-      showBenchToast('EXPORTED .SVG POSTER', { tone: 'signal' });
-    });
-    this.q('#btn-dl-png').addEventListener('click', async () => {
-      try {
-        await exportTesselPng(this.doc, this.pngScale);
-        showBenchToast(`EXPORTED ${this.pngScale}× .PNG POSTER`, { tone: 'signal' });
-      } catch {
-        showBenchToast('PNG EXPORT FAILED', { tone: 'warn' });
-      }
-    });
+    this.q('#btn-copy-svg').addEventListener('click', () => void this.copySvg());
+    this.q('#btn-dl-svg').addEventListener('click', () => void this.exportSvg());
+    this.q('#btn-dl-png').addEventListener('click', () => void this.exportPng());
     this.pngScaleBtnEl.addEventListener('click', () => {
       this.pngScale = this.pngScale === 1 ? 2 : this.pngScale === 2 ? 4 : 1;
       this.pngScaleBtnEl.textContent = `${this.pngScale}×`;
     });
 
-    this.q('#btn-save-json').addEventListener('click', async () => {
-      const portable = await inlineDocumentPlates(this.doc);
-      downloadTextFile(
-        `tesselator-${this.doc.skeletonId}.tesselator.json`,
-        JSON.stringify(portable, null, 2),
-        'application/json'
-      );
-      showBenchToast('SAVED PORTABLE .TESSELATOR.JSON PROJECT');
-    });
+    this.q('#btn-save-json').addEventListener('click', () => void this.saveJson());
     this.q('#btn-load-json').addEventListener('click', () => this.fileJsonInputEl.click());
     this.fileJsonInputEl.addEventListener('change', async () => {
       const file = this.fileJsonInputEl.files?.[0];
@@ -582,6 +580,8 @@ export class TesselatorStudio {
           this.renderCellInspector();
           this.scheduleRender(true);
           showBenchToast(`LOADED: ${file.name.toUpperCase()}`);
+        } else {
+          showBenchToast('NOT A TESSELATOR V1 PROJECT FILE', { tone: 'warn' });
         }
       } catch {
         showBenchToast('INVALID .TESSELATOR.JSON FILE', { tone: 'warn' });
@@ -594,7 +594,6 @@ export class TesselatorStudio {
       this.fileImgInputEl.value = '';
       if (f) this.placeFileInSelectedCell(f);
     });
-    this.q('#btn-upload-font').addEventListener('click', () => this.fileFontInputEl.click());
     this.fileFontInputEl.addEventListener('change', () => {
       if (this.fileFontInputEl.files) void this.handleFontFiles(this.fileFontInputEl.files);
       this.fileFontInputEl.value = '';
@@ -630,50 +629,128 @@ export class TesselatorStudio {
       }
     });
 
-    // Typing-safe studio shortcuts
-    bindStudioShortcuts((ev) => {
-      if (ev.key >= '1' && ev.key <= '5') {
-        const sk = SKELETON_LIST[Number(ev.key) - 1];
-        if (sk) this.loadSkeleton(sk.id);
-      } else if (ev.key === 'h' || ev.key === 'H') {
-        this.splitSelected('h');
-      } else if (ev.key === 'v' || ev.key === 'V') {
-        this.splitSelected('v');
-      } else if (ev.key === 's' || ev.key === 'S') {
-        this.swapSelectedParent();
-      } else if (ev.key === 'r' || ev.key === 'R') {
-        this.shuffleBspGrid();
-      } else if (ev.key === 'Delete' || ev.key === 'Backspace') {
-        this.deleteSelectedCell();
-      } else if (ev.key === '0') {
-        this.viewport.fit();
-      } else if (ev.key === 'c' || ev.key === 'C') {
-        void buildSelfContainedSvg(this.doc, {
-          embedCustomFonts: this.embedFontsInSvg,
-          usePhysicalUnits: true,
-        }).then(({ svg }) =>
-          copyTextToClipboard(svg).then((ok) =>
-            showBenchToast(ok ? 'COPIED SELF-CONTAINED SVG TO CLIPBOARD' : 'COPY FAILED')
-          )
-        );
-      }
-    });
-
-    // Undo / Redo (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y) outside text inputs
-    window.addEventListener('keydown', (ev) => {
-      if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
-      if (isEditableTarget(ev.target)) return;
-      const k = ev.key.toLowerCase();
-      if (k === 'z' && !ev.shiftKey) {
-        ev.preventDefault();
-        this.undo();
-      } else if ((k === 'z' && ev.shiftKey) || k === 'y') {
-        ev.preventDefault();
-        this.redo();
-      }
-    });
+    this.installCommands();
 
     window.addEventListener('resize', () => this.viewport.fit());
+  }
+
+  /* ==================== COMMANDS (hotkeys + palette + key legend) ==================== */
+
+  private installCommands(): void {
+    const { registry } = installBenchCommands({
+      currentApp: 'tesselator',
+      onThemeChange: () => {
+        this.theme = getBenchTheme();
+        this.syncThemeButton();
+      },
+    });
+
+    const hasPlateImage = () => {
+      const c = this.getSelectedCell()?.content;
+      return c?.kind === 'plate' && Boolean(c.src);
+    };
+    const sendCommands = (kind: BenchAssetKind, what: string, when?: () => boolean): BenchCommand[] =>
+      getAcceptingBenchApps(kind, 'tesselator').map((app) => ({
+        id: `tessel.send.${what.toLowerCase()}.${app.id}`,
+        label: `SEND ${what} TO ${app.name.toUpperCase()}`,
+        group: 'SEND',
+        aliases: ['handoff', 'share', app.name],
+        when,
+        run: () =>
+          kind === 'cover-preview' ? this.sendPosterToStudio(app.id) : this.sendSelectedPlateToStudio(app.id),
+      }));
+
+    registry.register([
+      ...SKELETON_LIST.slice(0, BENCH_GENERATOR_KBD.length).map(
+        (sk, i): BenchCommand => ({
+          id: `tessel.template.${sk.id}`,
+          label: `TEMPLATE ${sk.code} ${sk.shortName}`,
+          group: 'TEMPLATE',
+          kbd: BENCH_GENERATOR_KBD[i],
+          aliases: [sk.tagline],
+          run: () => this.loadSkeleton(sk.id),
+        })
+      ),
+      { id: 'tessel.template.reset', label: 'RESET TEMPLATE TO DEFAULT', group: 'TEMPLATE', when: () => this.drafts.has(this.doc.skeletonId), run: () => this.resetCurrentSkeleton() },
+      { id: 'tessel.grid.split-h', label: 'SPLIT CELL HORIZONTALLY', group: 'GRID', kbd: 'h', run: () => this.splitSelected('h') },
+      { id: 'tessel.grid.split-v', label: 'SPLIT CELL VERTICALLY', group: 'GRID', kbd: 'v', run: () => this.splitSelected('v') },
+      { id: 'tessel.grid.swap', label: 'SWAP CELL WITH SIBLING', group: 'GRID', kbd: 's', run: () => this.swapSelectedParent() },
+      { id: 'tessel.grid.delete', label: 'DELETE CELL', group: 'GRID', kbd: 'delete,backspace', aliases: ['remove', 'merge'], run: () => this.deleteSelectedCell() },
+      { id: 'tessel.grid.shuffle', label: 'SHUFFLE GRID (KEEP CONTENT)', group: 'GRID', kbd: 'r', aliases: ['randomize', 'reseed', 'bsp', 'layout'], run: () => this.shuffleBspGrid() },
+      { id: 'tessel.grid.remix', label: 'REMIX CELL STYLES', group: 'GRID', kbd: 'shift+r', aliases: ['randomize', 'restyle', 'primitives'], run: () => this.remixCellStyles() },
+      { id: 'tessel.grid.overlay', label: 'SHOW / HIDE LAYOUT GRID', group: 'GRID', kbd: 'g', aliases: ['columns', 'guides', 'modular'], run: () => this.toggleGridOverlay() },
+      { id: 'tessel.grid.snap', label: 'TOGGLE SNAP TO GRID', group: 'GRID', aliases: ['columns', 'magnet', 'align'], run: () => {
+        this.setLayoutGrid({ snap: !getLayoutGrid(this.doc).snap });
+        this.renderFormatInspector();
+        showBenchToast(getLayoutGrid(this.doc).snap ? 'SNAP TO GRID ON' : 'SNAP TO GRID OFF');
+      } },
+      { id: 'tessel.grid.crops', label: 'TOGGLE PRINT CROP MARKS', group: 'GRID', aliases: ['crops', 'bleed'], run: () => this.toggleCropMarks() },
+      { id: 'tessel.color.invert', label: 'INVERT PAPER / INK', group: 'COLOR', aliases: ['invert', 'negative'], run: () => this.toggleInvertPalette() },
+      { id: 'tessel.edit.undo', label: 'UNDO', group: 'EDIT', kbd: 'mod+z', run: () => this.undo() },
+      { id: 'tessel.edit.redo', label: 'REDO', group: 'EDIT', kbd: 'mod+shift+z,mod+y', run: () => this.redo() },
+      { id: 'tessel.cell.image', label: 'PLACE IMAGE IN CELL', group: 'CELL', aliases: ['upload', 'plate', 'photo'], run: () => this.fileImgInputEl.click() },
+      { id: 'tessel.cell.font', label: 'IMPORT FONT FILE', group: 'CELL', aliases: ['ttf', 'otf', 'woff', 'typeface'], run: () => this.fileFontInputEl.click() },
+      { id: 'tessel.view.fit', label: 'FIT POSTER TO VIEW', group: 'VIEW', kbd: '0', run: () => this.viewport.fit() },
+      { id: 'tessel.view.zoom-in', label: 'ZOOM IN', group: 'VIEW', kbd: '=', run: () => this.viewport.zoomBy(1.18) },
+      { id: 'tessel.view.zoom-out', label: 'ZOOM OUT', group: 'VIEW', kbd: '-', run: () => this.viewport.zoomBy(0.84) },
+      { id: 'tessel.view.actual', label: 'ZOOM TO 100%', group: 'VIEW', run: () => this.viewport.setZoom(1) },
+      { id: 'tessel.export.copy-svg', label: 'COPY SVG TO CLIPBOARD', group: 'EXPORT', kbd: 'c', run: () => this.copySvg() },
+      { id: 'tessel.export.svg', label: 'EXPORT .SVG', group: 'EXPORT', aliases: ['download', 'vector'], run: () => this.exportSvg() },
+      { id: 'tessel.export.png', label: 'EXPORT .PNG', group: 'EXPORT', aliases: ['download', 'raster', 'image'], run: () => this.exportPng() },
+      { id: 'tessel.export.json', label: 'SAVE PROJECT .JSON', group: 'EXPORT', aliases: ['save', 'project'], run: () => this.saveJson() },
+      { id: 'tessel.export.load', label: 'LOAD PROJECT .JSON', group: 'EXPORT', aliases: ['open', 'project'], run: () => this.fileJsonInputEl.click() },
+      ...sendCommands('cover-preview', 'POSTER'),
+      ...sendCommands('plate-image', 'PLATE', hasPlateImage),
+    ]);
+  }
+
+  private toggleCropMarks(): void {
+    this.doc.showCropMarks = !this.doc.showCropMarks;
+    this.renderFormatInspector();
+    this.scheduleRender();
+  }
+
+  private toggleInvertPalette(): void {
+    this.doc.invertPalette = !this.doc.invertPalette;
+    this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
+    this.scheduleRender();
+  }
+
+  private async copySvg(): Promise<void> {
+    const { svg } = await buildSelfContainedSvg(this.doc, {
+      embedFonts: this.embedFontsInSvg,
+      usePhysicalUnits: true,
+    });
+    const ok = await copyTextToClipboard(svg);
+    showBenchToast(ok ? 'COPIED SELF-CONTAINED SVG TO CLIPBOARD' : 'COPY FAILED', ok ? {} : { tone: 'warn' });
+  }
+
+  private async exportSvg(): Promise<void> {
+    try {
+      await exportTesselSvg(this.doc, { embedFonts: this.embedFontsInSvg, usePhysicalUnits: true });
+      showBenchToast('EXPORTED .SVG POSTER', { tone: 'signal' });
+    } catch {
+      showBenchToast('SVG EXPORT FAILED', { tone: 'warn' });
+    }
+  }
+
+  private async exportPng(): Promise<void> {
+    try {
+      await exportTesselPng(this.doc, this.pngScale);
+      showBenchToast(`EXPORTED ${this.pngScale}× .PNG POSTER`, { tone: 'signal' });
+    } catch {
+      showBenchToast('PNG EXPORT FAILED', { tone: 'warn' });
+    }
+  }
+
+  private async saveJson(): Promise<void> {
+    const portable = await inlineDocumentPlates(this.doc);
+    downloadTextFile(
+      `tesselator-${this.doc.skeletonId}.tesselator.json`,
+      JSON.stringify(portable, null, 2),
+      'application/json'
+    );
+    showBenchToast('SAVED PORTABLE .TESSELATOR.JSON PROJECT');
   }
 
   private syncHistoryButtons(): void {
@@ -725,7 +802,6 @@ export class TesselatorStudio {
     this.selectedCellId = parsed.selectedCellId;
     this.saveCurrentDraft();
     this.syncSkeletonTabs();
-    this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
     this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
     this.renderFormatInspector();
     this.renderCellInspector();
@@ -747,18 +823,29 @@ export class TesselatorStudio {
     this.applyHistoryAt(this.historyIndex + 1);
   }
 
+  /** SHUFFLE: new partition, same cells and content. Lands on the layout grid when snap is on. */
   private shuffleBspGrid(): void {
     const dim = getDocDimensions(this.doc);
     const showRules = this.doc.ruleWidth > 0.05;
-    const partitioned = randomizeBspPartition(
+    let root = randomizeBspPartition(
       this.doc.root,
       dim.width - this.doc.outerMargin * 2,
       dim.height - this.doc.outerMargin * 2,
       Math.random,
       showRules
     );
+    if (getLayoutGrid(this.doc).snap) root = snapTreeToGrid(root, this.doc);
+    this.doc.root = root;
+    this.renderCellInspector();
+    this.commitHistory(true);
+    this.scheduleRender(false, false);
+  }
+
+  /** REMIX: keep the grid and all text / images, re-roll primitives, backdrops and type treatments. */
+  private remixCellStyles(): void {
+    const dim = getDocDimensions(this.doc);
     this.doc.root = randomizeCellContents(
-      partitioned,
+      this.doc.root,
       dim.width,
       dim.height,
       this.doc.outerMargin,
@@ -768,6 +855,19 @@ export class TesselatorStudio {
     this.renderCellInspector();
     this.commitHistory(true);
     this.scheduleRender(false, false);
+  }
+
+  private toggleGridOverlay(): void {
+    this.showGridOverlay = !this.showGridOverlay;
+    this.q('#btn-grid').classList.toggle('active', this.showGridOverlay);
+    this.gridBodyEl.querySelector('#btn-grid-show')?.classList.toggle('active', this.showGridOverlay);
+    this.renderInteractiveOverlay();
+  }
+
+  private setLayoutGrid(patch: Partial<typeof DEFAULT_LAYOUT_GRID>): void {
+    this.doc.layoutGrid = { ...getLayoutGrid(this.doc), ...patch };
+    this.renderInteractiveOverlay();
+    this.scheduleRender();
   }
 
   private isDraftModified(id: SkeletonId, doc: TesselDocument): boolean {
@@ -849,7 +949,6 @@ export class TesselatorStudio {
       this.selectedCellId = (plateCell ?? cells[0]).id;
     }
     this.syncSkeletonTabs();
-    this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
     this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
     this.renderFormatInspector();
     this.renderCellInspector();
@@ -865,7 +964,6 @@ export class TesselatorStudio {
     this.selectedCellId = (plateCell ?? cells[0]).id;
     this.drafts.delete(id);
     this.syncSkeletonTabs();
-    this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
     this.q('#btn-invert-pal').classList.toggle('active', this.doc.invertPalette);
     this.renderFormatInspector();
     this.renderCellInspector();
@@ -1014,12 +1112,13 @@ export class TesselatorStudio {
         <span class="ctrl-unit">px</span>
       </div>
       <div class="seg-row cols-2">
-        <button type="button" class="seg-btn${this.embedFontsInSvg ? ' active' : ''}" id="btn-embed-f" title="Embed uploaded TTF/OTF fonts inside exported SVGs">EMBED TTF IN SVG</button>
+        <button type="button" class="seg-btn${this.embedFontsInSvg ? ' active' : ''}" id="btn-embed-f" title="Inline every font the poster uses into exported and copied SVGs, so they render the same anywhere">EMBED FONTS IN SVG</button>
         <button type="button" class="seg-btn${this.doc.showCropMarks ? ' active' : ''}" id="btn-crops-sec">PRINT CROPS</button>
       </div>
     `;
 
     // 02 COLOR & GRID
+    const layoutGrid = getLayoutGrid(this.doc);
     const activePalSpec = getBenchPalette(this.doc.paletteId);
     this.gridBodyEl.innerHTML = `
       <div class="palette-grid">
@@ -1057,6 +1156,15 @@ export class TesselatorStudio {
           <button type="button" class="seg-btn${this.doc.outerFrame ? ' active' : ''}" id="btn-outer-frame">OUTER BOX</button>
         </div>
       </div>
+
+      <div class="inline-pair">
+        ${renderNumSlider({ id: 'gcols', label: 'COLUMNS', value: layoutGrid.columns, min: 0, max: 12, hardMin: 0, hardMax: 24, step: 1 })}
+        ${renderNumSlider({ id: 'grows', label: 'ROWS', value: layoutGrid.rows, min: 0, max: 16, hardMin: 0, hardMax: 32, step: 1 })}
+      </div>
+      <div class="seg-row cols-2">
+        <button type="button" class="seg-btn${layoutGrid.snap ? ' active' : ''}" id="btn-grid-snap" title="Dividers and SHUFFLE land on column / row lines. Hold Alt while dragging to place freely.">SNAP TO GRID</button>
+        <button type="button" class="seg-btn${this.showGridOverlay ? ' active' : ''}" id="btn-grid-show" title="Show the layout grid on the stage (G). Never exported.">SHOW GRID</button>
+      </div>
     `;
 
     this.formatBodyEl.querySelectorAll<HTMLButtonElement>('[data-fmt]').forEach((btn) => {
@@ -1087,10 +1195,7 @@ export class TesselatorStudio {
     });
 
     this.formatBodyEl.querySelector('#btn-crops-sec')?.addEventListener('click', () => {
-      this.doc.showCropMarks = !this.doc.showCropMarks;
-      this.q('#btn-crop-marks').classList.toggle('active', this.doc.showCropMarks);
-      this.renderFormatInspector();
-      this.scheduleRender();
+      this.toggleCropMarks();
     });
 
     this.gridBodyEl.querySelectorAll<HTMLButtonElement>('[data-pal]').forEach((btn) => {
@@ -1148,6 +1253,20 @@ export class TesselatorStudio {
       this.doc.ruleWidth = v;
       this.scheduleRender();
     });
+    bindNumSlider(this.gridBodyEl, { id: 'gcols', min: 0, max: 12, hardMin: 0, hardMax: 24, step: 1 }, (v) => {
+      this.setLayoutGrid({ columns: Math.round(v) });
+    });
+    bindNumSlider(this.gridBodyEl, { id: 'grows', min: 0, max: 16, hardMin: 0, hardMax: 32, step: 1 }, (v) => {
+      this.setLayoutGrid({ rows: Math.round(v) });
+    });
+    this.gridBodyEl.querySelector('#btn-grid-snap')?.addEventListener('click', () => {
+      this.setLayoutGrid({ snap: !getLayoutGrid(this.doc).snap });
+      this.renderFormatInspector();
+    });
+    this.gridBodyEl.querySelector('#btn-grid-show')?.addEventListener('click', () => {
+      this.toggleGridOverlay();
+      this.renderFormatInspector();
+    });
     this.gridBodyEl.querySelector('#btn-outer-frame')?.addEventListener('click', () => {
       this.doc.outerFrame = !this.doc.outerFrame;
       this.renderFormatInspector();
@@ -1160,6 +1279,8 @@ export class TesselatorStudio {
   private renderCellInspector(): void {
     this.trayHandle?.destroy();
     this.trayHandle = null;
+    this.plateSendToMenu?.destroy();
+    this.plateSendToMenu = null;
     const cell = this.getSelectedCell();
     const badge = this.root.querySelector('#badge-cell-kind');
     if (!cell) {
@@ -1177,29 +1298,16 @@ export class TesselatorStudio {
       const showTrack = c.mode !== 'vertical' && c.mode !== 'justified';
       const showLead = c.mode !== 'rotated-90';
       const showEcho = c.mode === 'rotated-90' || c.mode === 'fit-display';
-      const typeSliders: string[] = [];
-      if (showSize) {
-        typeSliders.push(
-          renderNumSlider({ id: 'tsize', label: 'SIZE', value: c.sizePct, min: 1.0, max: 16, hardMin: 0.5, hardMax: 40, step: 0.1, decimals: 1, unit: '%' })
-        );
-      }
-      if (showTrack) {
-        typeSliders.push(
-          renderNumSlider({ id: 'ttrack', label: 'TRACKING', value: c.trackingEm, min: -0.08, max: 0.24, hardMin: -0.25, hardMax: 1.0, step: 0.01, decimals: 2, unit: 'em' })
-        );
-      }
-      if (showLead) {
-        typeSliders.push(
-          renderNumSlider({ id: 'tlead', label: 'LEADING', value: c.lineHeight, min: 0.8, max: 1.8, hardMin: 0.5, hardMax: 3.0, step: 0.01, decimals: 2 })
-        );
-      }
-      if (showEcho) {
-        typeSliders.push(
-          renderNumSlider({ id: 'techo', label: 'ECHO STACK', value: c.echoCount, min: 1, max: 4, hardMin: 1, hardMax: 8, step: 1, unit: '×' })
-        );
-      }
-      const sliderGrid =
-        typeSliders.length > 0 ? `<div class="inline-pair">${typeSliders.join('')}</div>` : '';
+      // Every control stays in place; ones that don't apply to this flow mode are disabled.
+      const sliderGrid = `
+        <div class="inline-pair">
+          ${renderNumSlider({ id: 'tsize', label: 'SIZE', value: c.sizePct, min: 1.0, max: 16, hardMin: 0.5, hardMax: 40, step: 0.1, decimals: 1, unit: '%', disabled: !showSize })}
+          ${renderNumSlider({ id: 'ttrack', label: 'TRACKING', value: c.trackingEm, min: -0.08, max: 0.24, hardMin: -0.25, hardMax: 1.0, step: 0.01, decimals: 2, unit: 'em', disabled: !showTrack })}
+        </div>
+        <div class="inline-pair">
+          ${renderNumSlider({ id: 'tlead', label: 'LEADING', value: c.lineHeight, min: 0.8, max: 1.8, hardMin: 0.5, hardMax: 3.0, step: 0.01, decimals: 2, disabled: !showLead })}
+          ${renderNumSlider({ id: 'techo', label: 'ECHO STACK', value: c.echoCount, min: 1, max: 4, hardMin: 1, hardMax: 8, step: 1, unit: '×', disabled: !showEcho })}
+        </div>`;
 
       const showAlign = c.mode !== 'vertical' && c.mode !== 'rotated-90' && c.mode !== 'justified';
       const showValign = c.mode !== 'vertical' && c.mode !== 'rotated-90';
@@ -1230,7 +1338,7 @@ export class TesselatorStudio {
           <div class="ctrl-label">
             <span>TYPEFACE</span>
             <span style="display:inline-flex;gap:4px">
-              <button type="button" class="micro-btn" id="btn-font-upload" title="Import .TTF / .OTF / .WOFF2 font into shared BRUTALBENCH store">TTF ↑</button>
+              <button type="button" class="micro-btn" id="btn-font-upload" title="Import .TTF / .OTF / .WOFF2 font into shared BRUTALBENCH store">+ FONT ↑</button>
               ${
                 fonts.find((f) => f.family === c.fontFamily)?.isCustom
                   ? `<button type="button" class="micro-btn" id="btn-font-del" title="Remove active custom font from shared BRUTALBENCH store">×</button>`
@@ -1248,36 +1356,36 @@ export class TesselatorStudio {
           </select>
         </div>
         ${sliderGrid}
-        ${
-          showAlign || showValign
-            ? `<div class="inline-pair">
-                ${
-                  showAlign
-                    ? `<div class="ctrl-row">
-                        <div class="ctrl-label"><span>ALIGN</span></div>
-                        <div class="seg-row">
-                          <button type="button" class="seg-btn${c.align === 'left' ? ' active' : ''}" data-talign="left">L</button>
-                          <button type="button" class="seg-btn${c.align === 'center' ? ' active' : ''}" data-talign="center">C</button>
-                          <button type="button" class="seg-btn${c.align === 'right' ? ' active' : ''}" data-talign="right">R</button>
-                        </div>
-                      </div>`
-                    : ''
-                }
-                ${
-                  showValign
-                    ? `<div class="ctrl-row">
-                        <div class="ctrl-label"><span>VERTICAL</span></div>
-                        <div class="seg-row">
-                          <button type="button" class="seg-btn${c.valign === 'top' ? ' active' : ''}" data-tvalign="top">TOP</button>
-                          <button type="button" class="seg-btn${c.valign === 'middle' ? ' active' : ''}" data-tvalign="middle">MID</button>
-                          <button type="button" class="seg-btn${c.valign === 'bottom' ? ' active' : ''}" data-tvalign="bottom">BOT</button>
-                        </div>
-                      </div>`
-                    : ''
-                }
-              </div>`
-            : ''
-        }
+        <div class="inline-pair">
+          <div class="ctrl-row${showAlign ? '' : ' is-disabled'}">
+            <div class="ctrl-label"><span>ALIGN</span></div>
+            <div class="seg-row">
+              ${(['left', 'center', 'right'] as const)
+                .map(
+                  (a) =>
+                    `<button type="button" class="seg-btn${c.align === a ? ' active' : ''}" data-talign="${a}"${showAlign ? '' : ' disabled'}>${a[0].toUpperCase()}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
+          <div class="ctrl-row${showValign ? '' : ' is-disabled'}">
+            <div class="ctrl-label"><span>VERTICAL</span></div>
+            <div class="seg-row">
+              ${(
+                [
+                  ['top', 'TOP'],
+                  ['middle', 'MID'],
+                  ['bottom', 'BOT'],
+                ] as const
+              )
+                .map(
+                  ([v, lbl]) =>
+                    `<button type="button" class="seg-btn${c.valign === v ? ' active' : ''}" data-tvalign="${v}"${showValign ? '' : ' disabled'}>${lbl}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
+        </div>
         <div class="inline-pair">
           <div class="ctrl-row">
             <div class="ctrl-label"><span>INK</span></div>
@@ -1334,30 +1442,16 @@ export class TesselatorStudio {
         c.primitiveId === 'hatch' ||
         (c.primitiveId === 'checker' && c.variant === 1);
 
-      const primSliders: string[] = [];
-      if (showCount) {
-        primSliders.push(
-          renderNumSlider({ id: 'pcount', label: 'COUNT', value: c.count, min: 2, max: 28, hardMin: 1, hardMax: 80, step: 1 })
-        );
-      }
-      if (showStrokeOrFill) {
-        primSliders.push(
-          c.primitiveId === 'meter'
-            ? renderNumSlider({
-                id: 'psw',
-                label: 'FILL',
-                value: Math.round(Math.max(0, Math.min(100, c.strokeWidth * 10))),
-                min: 0,
-                max: 100,
-                hardMin: 0,
-                hardMax: 100,
-                step: 1,
-                decimals: 0,
-                unit: '%',
-              })
-            : renderNumSlider({ id: 'psw', label: 'STROKE', value: c.strokeWidth, min: 0.5, max: 10, hardMin: 0.2, hardMax: 32, step: 0.1, decimals: 1, unit: 'px' })
-        );
-      }
+      const isMeter = c.primitiveId === 'meter';
+      const primSliders = `
+        <div class="inline-pair">
+          ${renderNumSlider({ id: 'pcount', label: 'COUNT', value: c.count, min: 2, max: 28, hardMin: 1, hardMax: 80, step: 1, disabled: !showCount })}
+          ${
+            isMeter
+              ? renderNumSlider({ id: 'psw', label: 'FILL', value: Math.round(Math.max(0, Math.min(100, c.strokeWidth * 10))), min: 0, max: 100, hardMin: 0, hardMax: 100, step: 1, decimals: 0, unit: '%' })
+              : renderNumSlider({ id: 'psw', label: 'STROKE', value: c.strokeWidth, min: 0.5, max: 10, hardMin: 0.2, hardMax: 32, step: 0.1, decimals: 1, unit: 'px', disabled: !showStrokeOrFill })
+          }
+        </div>`;
 
       modeBody = `
         <div class="ctrl-row">
@@ -1380,51 +1474,31 @@ export class TesselatorStudio {
               .join('')}
           </div>
         </div>
-        ${
-          variants
-            ? `<div class="ctrl-row">
-                <div class="ctrl-label"><span>STYLE</span></div>
-                <div class="seg-row${variants.length === 2 ? ' cols-2' : ''}">
-                  ${variants
-                    .map(
-                      (lbl, idx) =>
-                        `<button type="button" class="seg-btn${c.variant === idx ? ' active' : ''}" data-pvar="${idx}">${lbl}</button>`
-                    )
-                    .join('')}
-                </div>
-              </div>`
-            : ''
-        }
-        ${
-          showDir || showFillToggle
-            ? `<div class="inline-pair">
-                ${
-                  showDir
-                    ? `<div class="ctrl-row">
-                        <div class="ctrl-label"><span>ORIENTATION</span></div>
-                        <div class="seg-row cols-2">
-                          <button type="button" class="seg-btn${c.direction === 'h' ? ' active' : ''}" data-pdir="h">HORIZ</button>
-                          <button type="button" class="seg-btn${c.direction === 'v' ? ' active' : ''}" data-pdir="v">VERT</button>
-                        </div>
-                      </div>`
-                    : ''
-                }
-                ${
-                  showFillToggle
-                    ? `<div class="ctrl-row">
-                        <div class="ctrl-label"><span>SOLID</span></div>
-                        <button type="button" class="seg-btn${c.filled ? ' active' : ''}" id="btn-pfill">${c.filled ? 'FILLED' : 'OUTLINE'}</button>
-                      </div>`
-                    : ''
-                }
-              </div>`
-            : ''
-        }
-        ${
-          primSliders.length > 0
-            ? `<div class="${primSliders.length === 2 ? 'inline-pair' : ''}">${primSliders.join('')}</div>`
-            : ''
-        }
+        <div class="ctrl-row${variants ? '' : ' is-disabled'}">
+          <div class="ctrl-label"><span>STYLE</span></div>
+          <div class="seg-row${variants?.length === 2 ? ' cols-2' : ''}">
+            ${(variants ?? ['—'])
+              .map(
+                (lbl, idx) =>
+                  `<button type="button" class="seg-btn${variants && c.variant === idx ? ' active' : ''}" data-pvar="${idx}"${variants ? '' : ' disabled'}>${escapeHtml(lbl)}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="inline-pair">
+          <div class="ctrl-row${showDir ? '' : ' is-disabled'}">
+            <div class="ctrl-label"><span>ORIENTATION</span></div>
+            <div class="seg-row cols-2">
+              <button type="button" class="seg-btn${c.direction === 'h' ? ' active' : ''}" data-pdir="h"${showDir ? '' : ' disabled'}>HORIZ</button>
+              <button type="button" class="seg-btn${c.direction === 'v' ? ' active' : ''}" data-pdir="v"${showDir ? '' : ' disabled'}>VERT</button>
+            </div>
+          </div>
+          <div class="ctrl-row${showFillToggle ? '' : ' is-disabled'}">
+            <div class="ctrl-label"><span>SOLID</span></div>
+            <button type="button" class="seg-btn${showFillToggle && c.filled ? ' active' : ''}" id="btn-pfill"${showFillToggle ? '' : ' disabled'}>${c.filled ? 'FILLED' : 'OUTLINE'}</button>
+          </div>
+        </div>
+        ${primSliders}
         <div class="ctrl-row">
           <div class="ctrl-label"><span>PRIMITIVE INK</span></div>
           <div class="seg-row">
@@ -1447,11 +1521,10 @@ export class TesselatorStudio {
       `;
     } else if (c.kind === 'plate') {
       modeBody = `
-        <div class="${c.src ? 'plate-upload-row' : ''}">
+        <div class="plate-upload-row">
           <button type="button" class="full-btn" id="btn-plate-upload">${c.src ? 'REPLACE IMAGE / SVG ↑' : 'UPLOAD IMAGE / SVG INTO CELL ↑'}</button>
-          ${c.src ? `<button type="button" class="seg-btn" id="btn-plate-clear" title="Clear image from cell">CLEAR</button>` : ''}
+          <button type="button" class="seg-btn" id="btn-plate-clear" title="Clear image from cell"${c.src ? '' : ' disabled'}>CLEAR</button>
         </div>
-        <div class="ctrl-row" id="tessel-bench-tray"></div>
         <div class="inline-pair">
           <div class="seg-row cols-2">
             <button type="button" class="seg-btn${c.fit === 'contain' ? ' active' : ''}" data-pfit="contain">CONTAIN</button>
@@ -1464,14 +1537,10 @@ export class TesselatorStudio {
           </div>
         </div>
         ${renderNumSlider({ id: 'pzoom', label: 'ZOOM', value: c.zoom, min: 0.4, max: 2.6, hardMin: 0.1, hardMax: 8.0, step: 0.01, decimals: 2, unit: '×' })}
-        ${
-          c.src
-            ? `<div class="inline-pair">
-                ${renderNumSlider({ id: 'ppanx', label: 'PAN X', value: Math.round(c.panX * 100), min: -60, max: 60, hardMin: -150, hardMax: 150, step: 1, decimals: 0, unit: '%' })}
-                ${renderNumSlider({ id: 'ppany', label: 'PAN Y', value: Math.round(c.panY * 100), min: -60, max: 60, hardMin: -150, hardMax: 150, step: 1, decimals: 0, unit: '%' })}
-              </div>`
-            : ''
-        }
+        <div class="inline-pair">
+          ${renderNumSlider({ id: 'ppanx', label: 'PAN X', value: Math.round(c.panX * 100), min: -60, max: 60, hardMin: -150, hardMax: 150, step: 1, decimals: 0, unit: '%', disabled: !c.src })}
+          ${renderNumSlider({ id: 'ppany', label: 'PAN Y', value: Math.round(c.panY * 100), min: -60, max: 60, hardMin: -150, hardMax: 150, step: 1, decimals: 0, unit: '%', disabled: !c.src })}
+        </div>
         <div class="ctrl-row">
           <div class="ctrl-label"><span>CELL BACKDROP</span></div>
           <div class="seg-row cols-4">
@@ -1494,11 +1563,11 @@ export class TesselatorStudio {
           <div class="ctrl-label"><span>CORNER BADGE (E.G. N1)</span></div>
           <input class="field-input" id="inp-cbadge" type="text" placeholder="Optional corner stamp..." value="${escapeAttr(c.cornerBadge)}" />
         </div>
-        ${
-          c.src
-            ? `<button type="button" class="full-btn" id="btn-dither-mimeo">DITHER PLATE IN MIMEOGRAPHIST ↗</button>`
-            : ''
-        }
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>SEND PLATE</span></div>
+          <div id="plate-sendto-slot"></div>
+        </div>
+        <div class="ctrl-row" id="tessel-bench-tray"></div>
       `;
     }
 
@@ -1802,9 +1871,24 @@ export class TesselatorStudio {
         c.cornerBadge = (ev.target as HTMLInputElement).value;
         this.scheduleRender();
       });
-      this.cellBodyEl.querySelector('#btn-dither-mimeo')?.addEventListener('click', () => {
-        void this.sendPlateCellToMimeographist(cell);
-      });
+      const sendSlot = this.cellBodyEl.querySelector<HTMLElement>('#plate-sendto-slot');
+      if (sendSlot) {
+        const menu = createBenchSendToMenu({
+          currentApp: 'tesselator',
+          kind: 'plate-image',
+          label: 'SEND TO ▾',
+          buttonClassName: 'full-btn',
+          onSelectTarget: (target) => this.sendSelectedPlateToStudio(target),
+        });
+        menu.classList.add('is-block');
+        const trigger = menu.querySelector('button');
+        if (trigger && !c.src) {
+          trigger.disabled = true;
+          trigger.title = 'Place an image in this cell first';
+        }
+        sendSlot.replaceWith(menu);
+        this.plateSendToMenu = menu;
+      }
     }
   }
 
@@ -1846,6 +1930,7 @@ export class TesselatorStudio {
 
   private renderInteractiveOverlay(): void {
     this.artboardOverlayEl.innerHTML = '';
+    this.renderGridOverlay();
 
     // Cell hitboxes
     for (let i = 0; i < this.lastCells.length; i++) {
@@ -1915,22 +2000,37 @@ export class TesselatorStudio {
         ev.stopPropagation();
         ev.preventDefault();
         bar.classList.add('dragging');
-        const startRatio = d.ratio;
         const startClient = d.axis === 'v' ? ev.clientX : ev.clientY;
-        const span = Math.max(20, (d.axis === 'v' ? d.parentRect.w : d.parentRect.h) - this.doc.gutter);
+        const startPos = d.axis === 'v' ? d.x1 : d.y1;
+        const grid = getLayoutGrid(this.doc);
+        const geo = computeLayoutGrid(this.doc);
+        const gutter = geo.gutter;
+        const targets = d.axis === 'v' ? geo.xs : geo.ys;
         let moved = false;
+        this.draggingDivider = grid.snap && targets.length > 0;
+        if (this.draggingDivider) this.renderInteractiveOverlay();
 
         const onMove = (me: PointerEvent) => {
           const zoom = this.viewport.getState().zoom || 1;
           const delta = ((d.axis === 'v' ? me.clientX : me.clientY) - startClient) / zoom;
           if (Math.abs(delta) > 1) moved = true;
-          const nextRatio = startRatio + delta / span;
-          this.doc.root = updateSplitRatio(this.doc.root, d.splitId, nextRatio);
+          let pos = startPos + delta;
+          // Snap within ~10 screen px; Alt places freely
+          if (grid.snap && !me.altKey) pos = snapToNearest(pos, targets, 10 / zoom) ?? pos;
+          this.doc.root = updateSplitRatio(
+            this.doc.root,
+            d.splitId,
+            ratioForDividerPos(d.axis, d.parentRect, gutter, pos)
+          );
           this.scheduleRender(false, false);
         };
 
         const onUp = () => {
           bar.classList.remove('dragging');
+          if (this.draggingDivider) {
+            this.draggingDivider = false;
+            this.renderInteractiveOverlay();
+          }
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
           if (moved) this.commitHistory(true);
@@ -1942,6 +2042,27 @@ export class TesselatorStudio {
 
       this.artboardOverlayEl.appendChild(bar);
     }
+  }
+
+  /** Column / row bands on the stage only (never in exports). */
+  private renderGridOverlay(): void {
+    if (!this.showGridOverlay && !this.draggingDivider) return;
+    const geo = computeLayoutGrid(this.doc);
+    const layer = document.createElement('div');
+    layer.className = 'layout-grid-overlay';
+    for (const [band, cls] of [
+      ...geo.columnBands.map((b) => [b, 'col'] as const),
+      ...geo.rowBands.map((b) => [b, 'row'] as const),
+    ]) {
+      const el = document.createElement('div');
+      el.className = `layout-grid-band ${cls}`;
+      el.style.left = `${band.x}px`;
+      el.style.top = `${band.y}px`;
+      el.style.width = `${band.w}px`;
+      el.style.height = `${band.h}px`;
+      layer.appendChild(el);
+    }
+    this.artboardOverlayEl.appendChild(layer);
   }
 
   /* ==================== BRUTALBENCH TWO-WAY HANDOFF ==================== */
@@ -1970,49 +2091,83 @@ export class TesselatorStudio {
     await this.busController.init();
   }
 
-  private async sendPosterToMimeographist(): Promise<void> {
+  private async sendPosterToStudio(target: BenchAppId): Promise<void> {
+    // Claim the tab before any await so popup blockers still see the click.
+    const tab = reserveStudioWindow(target);
+    const name = target.toUpperCase();
+    let blob: Blob;
     try {
-      const blob = await renderPosterPreviewBlobForBench(this.doc);
-      const dim = getDocDimensions(this.doc);
-      await this.busController.sendToStudio(
-        'mimeographist',
-        {
-          kind: 'cover-preview',
-          label: `TESSELATOR · ${this.doc.skeletonId.toUpperCase()}`,
-          blob,
-          mimeType: 'image/png',
-          width: dim.width,
-          height: dim.height,
-          formatId: this.doc.formatId,
-          paletteId: this.doc.paletteId,
-        },
-        { openTab: true, expectReturn: true }
-      );
-      showBenchToast('SENT POSTER TO MIMEOGRAPHIST ↗', { tone: 'signal' });
+      blob = await renderPosterPreviewBlobForBench(this.doc);
     } catch {
-      showBenchToast('COULD NOT PREPARE POSTER FOR MIMEOGRAPHIST', { tone: 'warn' });
+      cancelReservedStudioWindow(tab);
+      showBenchToast(`COULD NOT RENDER POSTER FOR ${name}`, { tone: 'warn' });
+      return;
     }
+    const dim = getDocDimensions(this.doc);
+    await this.sendAssetToStudio(
+      target,
+      tab,
+      {
+        kind: 'cover-preview',
+        label: `TESSELATOR · ${this.doc.skeletonId.toUpperCase()}`,
+        blob,
+        mimeType: 'image/png',
+        width: dim.width,
+        height: dim.height,
+        formatId: this.doc.formatId,
+        paletteId: this.doc.paletteId,
+      },
+      `SENT POSTER TO ${name} ↗`
+    );
   }
 
-  private async sendPlateCellToMimeographist(cell: LeafCell): Promise<void> {
-    if (cell.content.kind !== 'plate' || !cell.content.src) return;
+  private async sendSelectedPlateToStudio(target: BenchAppId): Promise<void> {
+    const tab = reserveStudioWindow(target);
+    const cell = this.getSelectedCell();
+    if (!cell || cell.content.kind !== 'plate' || !cell.content.src) {
+      cancelReservedStudioWindow(tab);
+      showBenchToast('SELECT A CELL WITH A PLATE IMAGE FIRST', { tone: 'warn' });
+      return;
+    }
+    const { label, src } = cell.content;
+    let blob: Blob;
     try {
-      const res = await fetch(cell.content.src);
-      const blob = await res.blob();
-      await this.busController.sendToStudio(
-        'mimeographist',
-        {
-          kind: 'plate-image',
-          label: cell.content.label || 'TESSELATOR PLATE',
-          blob,
-          mimeType: blob.type || 'image/png',
-          paletteId: this.doc.paletteId,
-        },
-        { openTab: true, expectReturn: true }
-      );
-      showBenchToast('SENT PLATE TO MIMEOGRAPHIST DENSITY ENGINE ↗', { tone: 'signal' });
+      blob = await (await fetch(src)).blob();
     } catch {
-      showBenchToast('COULD NOT SEND PLATE TO MIMEOGRAPHIST', { tone: 'warn' });
+      cancelReservedStudioWindow(tab);
+      showBenchToast('COULD NOT READ PLATE IMAGE', { tone: 'warn' });
+      return;
+    }
+    await this.sendAssetToStudio(
+      target,
+      tab,
+      {
+        kind: 'plate-image',
+        label: label || 'TESSELATOR PLATE',
+        blob,
+        mimeType: blob.type || 'image/png',
+        paletteId: this.doc.paletteId,
+      },
+      `SENT PLATE TO ${target.toUpperCase()} ↗`
+    );
+  }
+
+  private async sendAssetToStudio(
+    target: BenchAppId,
+    tab: ReservedStudioWindow,
+    asset: Parameters<StudioBusController['sendToStudio']>[1],
+    doneMessage: string
+  ): Promise<void> {
+    try {
+      await this.busController.sendToStudio(target, asset, {
+        openTab: true,
+        expectReturn: true,
+        reservedWindow: tab,
+      });
+      showBenchToast(doneMessage, { tone: 'signal' });
+    } catch {
+      cancelReservedStudioWindow(tab);
+      showBenchToast(`COULD NOT SEND TO ${target.toUpperCase()}`, { tone: 'warn' });
     }
   }
 }

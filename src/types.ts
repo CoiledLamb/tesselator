@@ -128,7 +128,18 @@ export interface TesselDocument {
   ruleWidth: number; // px (0..4)
   outerFrame: boolean;
   showCropMarks: boolean;
+  /** Modular layout grid that dividers snap to. Missing on older documents: see getLayoutGrid(). */
+  layoutGrid?: LayoutGridSettings;
   root: GridNode;
+}
+
+export interface LayoutGridSettings {
+  /** Column count across the live area (0 = no columns) */
+  columns: number;
+  /** Row count down the live area (0 = no rows) */
+  rows: number;
+  /** Divider drags and SHUFFLE land on grid lines */
+  snap: boolean;
 }
 
 export interface Rect {

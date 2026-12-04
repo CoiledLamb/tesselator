@@ -1,15 +1,35 @@
 import { downloadBlob, downloadTextFile } from 'brutalbench/io';
 import { listCells } from '../grid/tree';
-import { buildEmbeddedFontCss } from '../engine/fonts';
+import { embedBenchFontCss } from 'brutalbench/fonts';
 import type { GridNode, TesselDocument } from '../types';
 import { buildTesselSvg } from './renderer';
 
 const dataUrlCache = new Map<string, string>();
 
-function collectUsedFontFamilies(doc: TesselDocument): string[] {
-  return listCells(doc.root)
-    .filter((c) => c.content.kind === 'type')
-    .map((c) => (c.content.kind === 'type' ? c.content.fontFamily : ''));
+const PLATE_LABEL_FAMILY = "'IBM Plex Mono', monospace";
+
+/**
+ * Every family the poster draws with, plus the text drawn in it, so
+ * `embedBenchFontCss` can inline just the faces and unicode ranges the export needs.
+ * Plate slot labels and corner badges are drawn in IBM Plex Mono by the renderer.
+ */
+function collectFontUsage(doc: TesselDocument): { families: string[]; text: string } {
+  const families = new Set<string>();
+  let text = '';
+  for (const cell of listCells(doc.root)) {
+    const c = cell.content;
+    if (c.kind === 'type') {
+      families.add(c.fontFamily);
+      text += c.uppercase ? c.text.toUpperCase() : c.text;
+    } else if (c.kind === 'primitive' && c.caption) {
+      families.add(PLATE_LABEL_FAMILY);
+      text += c.caption;
+    } else if (c.kind === 'plate') {
+      families.add(PLATE_LABEL_FAMILY);
+      text += `${c.label}${c.cornerBadge.toUpperCase()}PLATE SLOT`;
+    }
+  }
+  return { families: [...families], text: text || 'Aa0' };
 }
 
 async function srcToDataUrl(src: string): Promise<string> {
@@ -93,12 +113,14 @@ export async function renderSvgStringToPngBlob(
 
 export async function buildSelfContainedSvg(
   doc: TesselDocument,
-  opts?: { embedCustomFonts?: boolean; usePhysicalUnits?: boolean }
+  opts?: { embedFonts?: boolean; usePhysicalUnits?: boolean }
 ): Promise<{ svg: string; width: number; height: number }> {
   const inlined = await inlineDocumentPlates(doc);
-  const embeddedFontCss = opts?.embedCustomFonts
-    ? buildEmbeddedFontCss(collectUsedFontFamilies(inlined))
-    : '';
+  let embeddedFontCss = '';
+  if (opts?.embedFonts) {
+    const usage = collectFontUsage(inlined);
+    embeddedFontCss = await embedBenchFontCss(usage.families, { text: usage.text });
+  }
   return buildTesselSvg(inlined, {
     embeddedFontCss,
     usePhysicalUnits: opts?.usePhysicalUnits ?? true,
@@ -108,7 +130,7 @@ export async function buildSelfContainedSvg(
 
 export async function exportTesselSvg(
   doc: TesselDocument,
-  opts?: { embedCustomFonts?: boolean; usePhysicalUnits?: boolean }
+  opts?: { embedFonts?: boolean; usePhysicalUnits?: boolean }
 ): Promise<void> {
   const { svg } = await buildSelfContainedSvg(doc, opts);
   downloadTextFile(`tesselator-${doc.skeletonId}.svg`, svg, 'image/svg+xml;charset=utf-8');
@@ -116,7 +138,7 @@ export async function exportTesselSvg(
 
 export async function exportTesselPng(doc: TesselDocument, scale: number): Promise<void> {
   const { svg, width, height } = await buildSelfContainedSvg(doc, {
-    embedCustomFonts: true,
+    embedFonts: true,
     usePhysicalUnits: false,
   });
   const blob = await renderSvgStringToPngBlob(svg, width, height, scale);
@@ -125,7 +147,7 @@ export async function exportTesselPng(doc: TesselDocument, scale: number): Promi
 
 export async function renderPosterPreviewBlobForBench(doc: TesselDocument): Promise<Blob> {
   const { svg, width, height } = await buildSelfContainedSvg(doc, {
-    embedCustomFonts: true,
+    embedFonts: true,
     usePhysicalUnits: false,
   });
   return renderSvgStringToPngBlob(svg, width, height, 1.35);
