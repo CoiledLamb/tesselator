@@ -2055,9 +2055,13 @@ export class TesselatorStudio {
   private async initBenchHandoff(): Promise<void> {
     this.busController = createStudioBusController({
       appId: 'tesselator',
-      onReceiveAsset: (asset, info) => {
+      onReceiveAsset: (asset) => {
         if (!asset.blob) return;
-        if (info.via === 'hash' || asset.kind === 'plate-image') {
+        // Arrivals never overwrite: auto-place only into an empty plate cell. Anything else
+        // (type, primitive, solid, or a plate that already has art) waits for PLACE IN CELL,
+        // and the asset stays on the bus so the tray still lists it.
+        const selected = this.getSelectedCell();
+        if (selected?.content.kind === 'plate' && !selected.content.src) {
           this.placePlateUrlInSelectedCell(URL.createObjectURL(asset.blob), asset.label);
           return;
         }
